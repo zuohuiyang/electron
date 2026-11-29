@@ -1,0 +1,234 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: zuohuiyang <zuohuiyang@foxmail.com>
+Date: Sun, 29 Nov 2026 12:00:00 +0800
+Subject: perf: probe Windows TCP capabilities on first use
+
+H5 from the retained Windows SSD startup experiment.
+Keep this Electron dependency patch as an experimental implementation;
+it is not an upstream acceptance claim. See research/windows-startup-19/
+for individual comparisons and functional evidence. Any general-purpose
+change should be proposed to its native upstream before a dependency roll.
+
+diff --git a/deps/uv/src/win/internal.h b/deps/uv/src/win/internal.h
+index db488be77d91669f6114598efbe08ec4fdcd832b..278364ebe349eac678a26d19bbbb4d86576568df 100644
+--- a/deps/uv/src/win/internal.h
++++ b/deps/uv/src/win/internal.h
+@@ -312,9 +312,8 @@
+ int WSAAPI uv__msafd_poll(SOCKET socket, AFD_POLL_INFO* info_in,
+     AFD_POLL_INFO* info_out, OVERLAPPED* overlapped);
+ 
+-/* Whether there are any non-IFS LSPs stacked on TCP */
+-extern int uv_tcp_non_ifs_lsp_ipv4;
+-extern int uv_tcp_non_ifs_lsp_ipv6;
++/* Whether there are any non-IFS LSPs stacked on this TCP address family. */
++int uv__tcp_non_ifs_lsp(int family);
+ 
+ /* Ip address used to bind to any port at any interface */
+ extern struct sockaddr_in uv_addr_ip4_any_;
+diff --git a/deps/uv/src/win/tcp.c b/deps/uv/src/win/tcp.c
+index 683c8d0e9466b4d48642f3c6d8770af355503e4b..d1ed834628cdb41603a6fd7c1c55dfc0574acb70 100644
+--- a/deps/uv/src/win/tcp.c
++++ b/deps/uv/src/win/tcp.c
+@@ -182,11 +182,7 @@
+     }
+   }
+ 
+-  if (family == AF_INET6) {
+-    non_ifs_lsp = uv_tcp_non_ifs_lsp_ipv6;
+-  } else {
+-    non_ifs_lsp = uv_tcp_non_ifs_lsp_ipv4;
+-  }
++  non_ifs_lsp = uv__tcp_non_ifs_lsp(family);
+ 
+   if (!(handle->flags & UV_HANDLE_EMULATE_IOCP) && !non_ifs_lsp) {
+     UCHAR sfcnm_flags =
+@@ -1474,8 +1470,8 @@
+     CancelIo((HANDLE) socket);
+ 
+   /* Check if we have any non-IFS LSPs stacked on top of TCP */
+-  non_ifs_lsp = (tcp->flags & UV_HANDLE_IPV6) ? uv_tcp_non_ifs_lsp_ipv6 :
+-                                                uv_tcp_non_ifs_lsp_ipv4;
++  non_ifs_lsp = uv__tcp_non_ifs_lsp((tcp->flags & UV_HANDLE_IPV6) ? AF_INET6 :
++                                                               AF_INET);
+ 
+   /* If there are non-ifs LSPs then try to obtain a base handle for the socket.
+    */
+diff --git a/deps/uv/src/win/winsock.c b/deps/uv/src/win/winsock.c
+index a68b095366a78e78675b49a078749f45dbad6015..eb4d4283da8695f56b00bca240439d9a639b191b 100644
+--- a/deps/uv/src/win/winsock.c
++++ b/deps/uv/src/win/winsock.c
+@@ -26,9 +26,13 @@
+ #include "internal.h"
+ 
+ 
+-/* Whether there are any non-IFS LSPs stacked on TCP */
+-int uv_tcp_non_ifs_lsp_ipv4;
+-int uv_tcp_non_ifs_lsp_ipv6;
++/* Whether there are any non-IFS LSPs stacked on TCP. Probe each family only
++ * when a TCP socket needs this information, not for every event loop.
++ */
++static int uv__tcp_non_ifs_lsp_ipv4 = 1;
++static int uv__tcp_non_ifs_lsp_ipv6 = 1;
++static uv_once_t uv__tcp_ifs_guard_ipv4 = UV_ONCE_INIT;
++static uv_once_t uv__tcp_ifs_guard_ipv6 = UV_ONCE_INIT;
+ 
+ /* Ip address used to bind to any port at any interface */
+ struct sockaddr_in uv_addr_ip4_any_;
+@@ -78,9 +82,6 @@
+ void uv__winsock_init(void) {
+   WSADATA wsa_data;
+   int errorno;
+-  SOCKET dummy;
+-  WSAPROTOCOL_INFOW protocol_info;
+-  int opt_len;
+ 
+   /* Set implicit binding address used by connectEx */
+   if (uv_ip4_addr("0.0.0.0", 0, &uv_addr_ip4_any_)) {
+@@ -99,10 +100,16 @@
+   if (errorno != 0) {
+     uv_fatal_error(errorno, "WSAStartup");
+   }
+-
+-  /* Try to detect non-IFS LSPs */
+-  uv_tcp_non_ifs_lsp_ipv4 = 1;
+-  dummy = socket(AF_INET, SOCK_STREAM, IPPROTO_IP);
++}
++
++
++static int uv__tcp_probe_non_ifs_lsp(int family) {
++  SOCKET dummy;
++  WSAPROTOCOL_INFOW protocol_info;
++  int opt_len;
++  int non_ifs_lsp = 1;
++
++  dummy = socket(family, SOCK_STREAM, IPPROTO_IP);
+   if (dummy != INVALID_SOCKET) {
+     opt_len = (int) sizeof protocol_info;
+     if (getsockopt(dummy,
+@@ -111,26 +118,31 @@
+                    (char*) &protocol_info,
+                    &opt_len) == 0) {
+       if (protocol_info.dwServiceFlags1 & XP1_IFS_HANDLES)
+-        uv_tcp_non_ifs_lsp_ipv4 = 0;
++        non_ifs_lsp = 0;
+     }
+     closesocket(dummy);
+   }
+-
+-  /* Try to detect IPV6 support and non-IFS LSPs */
+-  uv_tcp_non_ifs_lsp_ipv6 = 1;
+-  dummy = socket(AF_INET6, SOCK_STREAM, IPPROTO_IP);
+-  if (dummy != INVALID_SOCKET) {
+-    opt_len = (int) sizeof protocol_info;
+-    if (getsockopt(dummy,
+-                   SOL_SOCKET,
+-                   SO_PROTOCOL_INFOW,
+-                   (char*) &protocol_info,
+-                   &opt_len) == 0) {
+-      if (protocol_info.dwServiceFlags1 & XP1_IFS_HANDLES)
+-        uv_tcp_non_ifs_lsp_ipv6 = 0;
+-    }
+-    closesocket(dummy);
+-  }
++  return non_ifs_lsp;
++}
++
++
++static void uv__tcp_ifs_init_ipv4(void) {
++  uv__tcp_non_ifs_lsp_ipv4 = uv__tcp_probe_non_ifs_lsp(AF_INET);
++}
++
++
++static void uv__tcp_ifs_init_ipv6(void) {
++  uv__tcp_non_ifs_lsp_ipv6 = uv__tcp_probe_non_ifs_lsp(AF_INET6);
++}
++
++
++int uv__tcp_non_ifs_lsp(int family) {
++  if (family == AF_INET6) {
++    uv_once(&uv__tcp_ifs_guard_ipv6, uv__tcp_ifs_init_ipv6);
++    return uv__tcp_non_ifs_lsp_ipv6;
++  }
++  uv_once(&uv__tcp_ifs_guard_ipv4, uv__tcp_ifs_init_ipv4);
++  return uv__tcp_non_ifs_lsp_ipv4;
+ }
+ 
+ 
+diff --git a/deps/uv/test/test-list.h b/deps/uv/test/test-list.h
+index fbd1ab4edfe9d35703b0e5e8f5b8d8937b58a1a9..5b88998578735f934364e8d63659fa48beafea68 100644
+--- a/deps/uv/test/test-list.h
++++ b/deps/uv/test/test-list.h
+@@ -147,6 +147,7 @@
+ TEST_DECLARE   (tcp_create_early_bad_bind)
+ TEST_DECLARE   (tcp_create_early_bad_domain)
+ TEST_DECLARE   (tcp_create_early_accept)
++TEST_DECLARE   (tcp_create_concurrent)
+ #ifndef _WIN32
+ TEST_DECLARE   (tcp_close_accept)
+ TEST_DECLARE   (tcp_oob)
+@@ -778,6 +779,7 @@
+   TEST_ENTRY  (tcp_create_early_bad_bind)
+   TEST_ENTRY  (tcp_create_early_bad_domain)
+   TEST_ENTRY  (tcp_create_early_accept)
++  TEST_ENTRY  (tcp_create_concurrent)
+ #ifndef _WIN32
+   TEST_ENTRY  (tcp_close_accept)
+   TEST_ENTRY  (tcp_oob)
+diff --git a/deps/uv/test/test-tcp-create-socket-early.c b/deps/uv/test/test-tcp-create-socket-early.c
+index e8c1aaab2765a84a02ad1b97580e2e56393c2d7f..a98e25a39ce5a4c2d26bf12fb5409457f7a0d2c5 100644
+--- a/deps/uv/test/test-tcp-create-socket-early.c
++++ b/deps/uv/test/test-tcp-create-socket-early.c
+@@ -211,3 +211,53 @@
+   MAKE_VALGRIND_HAPPY(uv_default_loop());
+   return 0;
+ }
++
++
++static uv_barrier_t create_barrier;
++
++
++static void create_concurrent(void* arg) {
++  struct sockaddr_storage addr;
++  uv_loop_t loop;
++  uv_tcp_t tcp;
++  uv_os_fd_t fd;
++  int family;
++  int i;
++
++  family = *(int*) arg;
++  ASSERT_OK(uv_loop_init(&loop));
++  if (family == AF_INET6)
++    ASSERT_OK(uv_ip6_addr("::1", 0, (struct sockaddr_in6*) &addr));
++  else
++    ASSERT_OK(uv_ip4_addr("127.0.0.1", 0, (struct sockaddr_in*) &addr));
++
++  /* Each loop creates its first socket at the same time. */
++  uv_barrier_wait(&create_barrier);
++  for (i = 0; i < 8; i++) {
++    ASSERT_OK(uv_tcp_init_ex(&loop, &tcp, family));
++    ASSERT_OK(uv_fileno((uv_handle_t*) &tcp, &fd));
++    ASSERT_OK(uv_tcp_bind(&tcp, (struct sockaddr*) &addr, 0));
++    uv_close((uv_handle_t*) &tcp, NULL);
++    ASSERT_OK(uv_run(&loop, UV_RUN_DEFAULT));
++  }
++  ASSERT_OK(uv_loop_close(&loop));
++}
++
++
++TEST_IMPL(tcp_create_concurrent) {
++  uv_thread_t threads[8];
++  int families[8];
++  unsigned int i;
++  int ipv6;
++
++  ipv6 = can_ipv6();
++  ASSERT_OK(uv_barrier_init(&create_barrier, ARRAY_SIZE(threads)));
++  for (i = 0; i < ARRAY_SIZE(threads); i++) {
++    families[i] = ipv6 && (i % 2) ? AF_INET6 : AF_INET;
++    ASSERT_OK(uv_thread_create(&threads[i], create_concurrent, &families[i]));
++  }
++  for (i = 0; i < ARRAY_SIZE(threads); i++)
++    ASSERT_OK(uv_thread_join(&threads[i]));
++  uv_barrier_destroy(&create_barrier);
++  return 0;
++}
