@@ -3,7 +3,6 @@ import * as deprecate from '@electron/internal/common/deprecate';
 import { net, type UtilityProcess } from 'electron/main';
 
 const { fromPartition, fromPath, Session } = process._linkedBinding('electron_browser_session');
-const { isDisplayMediaSystemPickerAvailable } = process._linkedBinding('electron_browser_desktop_capturer');
 
 // Fake video window that activates the native system picker
 // This is used to get around the need for a screen/window
@@ -48,7 +47,8 @@ Session.prototype.setDisplayMediaRequestHandler = function (handler, opts) {
   if (!handler) return this._setDisplayMediaRequestHandler(handler, opts);
 
   this._setDisplayMediaRequestHandler(async (req, callback) => {
-    if (opts && opts.useSystemPicker && isDisplayMediaSystemPickerAvailable()) {
+    if (opts && opts.useSystemPicker &&
+        process._linkedBinding('electron_browser_desktop_capturer').isDisplayMediaSystemPickerAvailable()) {
       return callback({ video: systemPickerVideoSource });
     }
 

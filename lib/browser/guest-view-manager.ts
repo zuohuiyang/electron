@@ -21,8 +21,12 @@ interface GuestInstance {
   guest: Electron.WebContents;
 }
 
-const webViewManager = process._linkedBinding('electron_browser_web_view_manager');
-const netBinding = process._linkedBinding('electron_common_net');
+// IPC handlers must be registered during startup, but their native helpers
+// are only needed when a guest or its preload is actually used.
+let webViewManager: NodeJS.WebViewManagerBinding | undefined;
+function getWebViewManager(): NodeJS.WebViewManagerBinding {
+  return webViewManager ??= process._linkedBinding('electron_browser_web_view_manager');
+}
 
 const supportedWebViewEvents = Object.keys(webViewEvents);
 
@@ -49,7 +53,7 @@ function makeWebPreferences(embedder: Electron.WebContents, params: Record<strin
   };
 
   if (params.preload) {
-    webPreferences.preload = netBinding.fileURLToFilePath(params.preload);
+    webPreferences.preload = process._linkedBinding('electron_common_net').fileURLToFilePath(params.preload);
   }
 
   // Security options that guest will always inherit from embedder
@@ -201,7 +205,7 @@ const createGuest = function (
 
   watchEmbedder(embedder);
 
-  webViewManager.addGuest(guestInstanceId, embedder, guest, webPreferences);
+  getWebViewManager().addGuest(guestInstanceId, embedder, guest, webPreferences);
   guest.attachToIframe(embedder, embedderFrameToken);
 
   return guestInstanceId;
@@ -217,7 +221,7 @@ const detachGuest = function (embedder: Electron.WebContents, guestInstanceId: n
     return;
   }
 
-  webViewManager.removeGuest(embedder, guestInstanceId);
+  getWebViewManager().removeGuest(embedder, guestInstanceId);
   guestInstances.delete(guestInstanceId);
 
   const key = `${embedder.id}-${guestInstance.elementInstanceId}`;

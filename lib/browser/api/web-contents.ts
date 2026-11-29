@@ -11,7 +11,6 @@ import { app, webFrameMain, dialog } from 'electron/main';
 import type { BrowserWindowConstructorOptions, MessageBoxOptions, NavigationEntry } from 'electron/main';
 
 import * as path from 'path';
-import * as url from 'url';
 // session is not used here, the purpose of the import is to make sure session
 // is initialized before the webContents module.
 import '@electron/internal/browser/api/session';
@@ -80,6 +79,7 @@ WebContents.prototype.loadFile = function (filePath, options = {}) {
     throw new TypeError('Must pass filePath as a string');
   }
   const { query, search, hash } = options;
+  const url = require('url') as typeof import('url');
 
   return this.loadURL(
     url.format({
