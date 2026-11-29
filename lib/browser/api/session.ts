@@ -1,4 +1,3 @@
-import { fetchWithSession } from '@electron/internal/browser/api/net-fetch';
 import * as deprecate from '@electron/internal/common/deprecate';
 
 import { net, type UtilityProcess } from 'electron/main';
@@ -39,6 +38,9 @@ Session.prototype._init = function () {
 };
 
 Session.prototype.fetch = function (input: RequestInfo, init?: RequestInit) {
+  // Creating a Session does not require the JS fetch and stream adapters.
+  const { fetchWithSession } =
+    require('@electron/internal/browser/api/net-fetch') as typeof import('@electron/internal/browser/api/net-fetch');
   return fetchWithSession(input, init, this, net.request);
 };
 

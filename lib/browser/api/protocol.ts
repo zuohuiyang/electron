@@ -1,7 +1,6 @@
 import { ProtocolRequest, session } from 'electron/main';
 
 import { createReadStream } from 'fs';
-import { Readable } from 'stream';
 
 import type { ReadableStream as ReadableStreamType, ReadableStreamDefaultReader } from 'stream/web';
 
@@ -9,6 +8,8 @@ import type { ReadableStream as ReadableStreamType, ReadableStreamDefaultReader 
 // keeps that off the startup path of apps that never call protocol.handle().
 type ReadableStream<R = any> = ReadableStreamType<R>;
 const webStreams = () => require('stream/web') as typeof import('stream/web');
+// Protocol registration itself does not need Node's stream implementation.
+const nodeStreams = () => require('stream') as typeof import('stream');
 
 // Global protocol APIs.
 const { registerSchemesAsPrivileged, getStandardSchemes, Protocol } =
@@ -47,7 +48,7 @@ function makeStreamFromFileInfo({
   length?: number;
 }): ReadableStream<Uint8Array> {
   // Node's Readable.toWeb produces a WHATWG ReadableStream whose chunks are Uint8Array.
-  return Readable.toWeb(
+  return nodeStreams().Readable.toWeb(
     createReadStream(filePath, {
       start: offset,
       end: length >= 0 ? offset + length : undefined
@@ -188,7 +189,10 @@ Protocol.prototype.handle = function (
         if (relay) {
           cb({ ...relay, ...head });
         } else {
-          cb({ data: res.body ? Readable.fromWeb(res.body as ReadableStream<ArrayBufferView>) : null, ...head });
+          cb({
+            data: res.body ? nodeStreams().Readable.fromWeb(res.body as ReadableStream<ArrayBufferView>) : null,
+            ...head
+          });
         }
       }
     } catch (e) {

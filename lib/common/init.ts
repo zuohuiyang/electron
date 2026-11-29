@@ -61,14 +61,17 @@ if (process.type === 'browser' || process.type === 'utility') {
 }
 
 if (process.platform === 'win32') {
-  // Always returns EOF for stdin stream.
-  const { Readable } = require('stream') as typeof stream;
-  const stdin = new Readable();
-  stdin.push(null);
+  // Always return the same EOF stream, creating it only when stdin is read.
+  let stdin: stream.Readable;
   Object.defineProperty(process, 'stdin', {
     configurable: false,
     enumerable: true,
     get() {
+      if (!stdin) {
+        const { Readable } = require('stream') as typeof stream;
+        stdin = new Readable();
+        stdin.push(null);
+      }
       return stdin;
     }
   });
