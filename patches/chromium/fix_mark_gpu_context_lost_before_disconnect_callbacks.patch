@@ -1,0 +1,83 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: zuohuiyang <zuohuiyang@foxmail.com>
+Date: Sun, 29 Nov 2026 12:00:00 +0800
+Subject: fix: mark GPU context lost before disconnect callbacks
+
+Preserve the strict GPU disconnect validation fix shared by the
+original-source rebuilt control and all native single-design candidates.
+This is validation support, not one of the 19 startup optimizations.
+
+diff --git a/gpu/ipc/client/command_buffer_proxy_impl.cc b/gpu/ipc/client/command_buffer_proxy_impl.cc
+index e1ec5be3cf7352196a49c868c1cf840bbdc6c506..53a9b6aa9537f4ec4e8ad8f460b73e2c0d746887 100644
+--- a/gpu/ipc/client/command_buffer_proxy_impl.cc
++++ b/gpu/ipc/client/command_buffer_proxy_impl.cc
+@@ -957,6 +957,11 @@
+   gpu::GpuControlClient* client = nullptr;
+   {
+     base::AutoLock shared_state_lock(shared_state_lock_);
++    // The service-side buffer is gone. Reentrant client cleanup must observe
++    // context loss instead of issuing more synchronous waits for that buffer.
++    if (last_state_.error == gpu::error::kNoError) {
++      last_state_.error = gpu::error::kLostContext;
++    }
+     client = gpu_control_client_;
+   }
+   if (client) {
+diff --git a/gpu/ipc/client/command_buffer_proxy_impl_unittest.cc b/gpu/ipc/client/command_buffer_proxy_impl_unittest.cc
+index 8e8cdd6495d7282c66953181064ccaa3656fc9db..572b5c384ac864f08e9cd5fa989c46fa8a7eed1c 100644
+--- a/gpu/ipc/client/command_buffer_proxy_impl_unittest.cc
++++ b/gpu/ipc/client/command_buffer_proxy_impl_unittest.cc
+@@ -376,6 +376,53 @@
+   proxy.reset();
+ }
+ 
++TEST_P(CommandBufferProxyImplTest,
++       ReentrantWaitAfterDisconnectSeesLostContext) {
++  auto proxy = CreateAndInitializeProxy();
++  CommandBufferProxyImpl* proxy_ptr = proxy.get();
++  testing::StrictMock<MockGpuControlClient> client;
++  proxy->SetGpuControlClient(&client);
++
++  EXPECT_CALL(mock_gpu_channel_, DestroyCommandBuffer(_))
++      .WillOnce(Return(true));
++  // Teardown callbacks can synchronously flush pending work. The service-side
++  // command buffer is already gone, so these waits must not send more IPCs.
++  EXPECT_CALL(mock_gpu_channel_, WaitForTokenInRange(_, _, _, _)).Times(0);
++  EXPECT_CALL(
++      mock_gpu_channel_,
++      WaitForGetOffsetInRange(_, _, _, _, Matcher<CommandBuffer::State*>(_)))
++      .Times(0);
++  EXPECT_CALL(client, OnGpuControlLostContextMaybeReentrant()).Times(2);
++  EXPECT_CALL(client, OnGpuControlLostContext()).WillOnce([&] {
++    EXPECT_EQ(error::kLostContext, proxy_ptr->GetLastState().error);
++    EXPECT_EQ(error::kLostContext,
++              proxy_ptr->WaitForGetOffsetInRange(1, 1, 1).error);
++    EXPECT_EQ(error::kLostContext, proxy_ptr->WaitForTokenInRange(1, 1).error);
++  });
++
++  proxy.reset();
++}
++
++TEST_P(CommandBufferProxyImplTest,
++       DisconnectPreservesExistingContextLossReason) {
++  auto proxy = CreateAndInitializeProxy();
++  CommandBufferProxyImpl* proxy_ptr = proxy.get();
++  testing::StrictMock<MockGpuControlClient> client;
++  proxy->SetGpuControlClient(&client);
++
++  EXPECT_CALL(mock_gpu_channel_, DestroyCommandBuffer(_))
++      .WillOnce(Return(true));
++  EXPECT_CALL(client, OnGpuControlLostContextMaybeReentrant()).Times(1);
++  EXPECT_CALL(client, OnGpuControlLostContext()).WillOnce([&] {
++    const auto state = proxy_ptr->GetLastState();
++    EXPECT_EQ(error::kLostContext, state.error);
++    EXPECT_EQ(error::kGuilty, state.context_lost_reason);
++  });
++
++  proxy->ForceLostContext(error::kGuilty);
++  proxy.reset();
++}
++
+ INSTANTIATE_TEST_SUITE_P(All,
+                          CommandBufferProxyImplTest,
+                          testing::Combine(testing::Values(false, true),
