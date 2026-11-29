@@ -1,0 +1,201 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: zuohuiyang <zuohuiyang@foxmail.com>
+Date: Sun, 29 Nov 2026 12:00:00 +0800
+Subject: perf: use an agile Windows text scale event callback
+
+H6 from the retained Windows SSD startup experiment.
+Keep this Electron dependency patch as an experimental implementation;
+it is not an upstream acceptance claim. See research/windows-startup-19/
+for individual comparisons and functional evidence. Any general-purpose
+change should be proposed to its native upstream before a dependency roll.
+
+diff --git a/ui/display/win/uwp_text_scale_factor.cc b/ui/display/win/uwp_text_scale_factor.cc
+index 0ce4a83234655a9407005bb1041e40e9c7b163c8..da270350d549bd7ba657fcc337edf635920c2a95 100644
+--- a/ui/display/win/uwp_text_scale_factor.cc
++++ b/ui/display/win/uwp_text_scale_factor.cc
+@@ -5,14 +5,21 @@
+ #include "ui/display/win/uwp_text_scale_factor.h"
+ 
+ #include <windows.h>
++
+ #include <windows.ui.viewmanagement.h>
+ #include <wrl/client.h>
+ #include <wrl/event.h>
++#include <wrl/implements.h>
+ 
+ #include <memory>
+ 
++#include "base/check.h"
++#include "base/functional/bind.h"
+ #include "base/lazy_instance.h"
++#include "base/location.h"
+ #include "base/logging.h"
++#include "base/memory/weak_ptr.h"
++#include "base/task/single_thread_task_runner.h"
+ #include "base/threading/thread_checker.h"
+ #include "base/win/core_winrt_util.h"
+ #include "base/win/scoped_com_initializer.h"
+@@ -22,12 +29,12 @@
+ 
+ namespace {
+ 
+-using Microsoft::WRL::ComPtr;
+-using Microsoft::WRL::Callback;
+ using ABI::Windows::Foundation::ITypedEventHandler;
+-using ABI::Windows::UI::ViewManagement::UISettings;
+ using ABI::Windows::UI::ViewManagement::IUISettings;
+ using ABI::Windows::UI::ViewManagement::IUISettings2;
++using ABI::Windows::UI::ViewManagement::UISettings;
++using Microsoft::WRL::Callback;
++using Microsoft::WRL::ComPtr;
+ 
+ typedef ITypedEventHandler<UISettings*, IInspectable*>
+     TextScaleChangedEventHandler;
+@@ -78,25 +85,55 @@
+ // Implements the actual logic for getting screen metrics.
+ class UwpTextScaleFactorImpl : public UwpTextScaleFactor {
+  public:
+-  UwpTextScaleFactorImpl()
+-      : text_scale_factor_changed_token_(kInvalidEventRegistrationToken) {
++  UwpTextScaleFactorImpl() : UwpTextScaleFactorImpl(nullptr, true) {}
++
++  UwpTextScaleFactorImpl(IUISettings2* ui_settings, bool is_default_instance)
++      : ui_settings_com_object_(ui_settings),
++        text_scale_factor_changed_token_(kInvalidEventRegistrationToken),
++        is_default_instance_(is_default_instance) {
+     // We want to bracket all use of our COM object with COM initialization
+     // in order to be sure we don't leak COM listeners into the OS. This may
+     // extend the lifetime of COM on this thread but we do not expect it to be
+     // a problem.
+     scoped_com_initializer_ =
+         std::make_unique<base::win::ScopedCOMInitializer>();
+-    if (!scoped_com_initializer_->Succeeded())
++    if (!scoped_com_initializer_->Succeeded()) {
+       return;
++    }
+ 
+     // Create our COM object. Again, if we fail, there's no reason to proceed.
+-    if (!CreateUiSettingsComObject(ui_settings_com_object_))
++    if (!ui_settings_com_object_ &&
++        !CreateUiSettingsComObject(ui_settings_com_object_)) {
+       return;
++    }
+ 
+     // Set up a listener for the TextScaleChanged event. We'll do this here
+     // so that we can use a member function as a callback.
+-    auto text_scale_changed_handler = Callback<TextScaleChangedEventHandler>(
+-        this, &UwpTextScaleFactorImpl::OnTextScaleFactorChanged);
++    ComPtr<TextScaleChangedEventHandler> text_scale_changed_handler;
++    if (base::SingleThreadTaskRunner::HasCurrentDefault()) {
++      using AgileHandler = Microsoft::WRL::Implements<
++          Microsoft::WRL::RuntimeClassFlags<Microsoft::WRL::ClassicCom>,
++          TextScaleChangedEventHandler, Microsoft::WRL::FtmBase>;
++      auto task_runner = base::SingleThreadTaskRunner::GetCurrentDefault();
++      auto notify =
++          base::BindRepeating(&UwpTextScaleFactorImpl::NotifyOnOwnerThread,
++                              weak_factory_.GetWeakPtr());
++      // Avoid standard COM marshaling while keeping all observer access on
++      // the registering thread. A queued or late event must not outlive us.
++      text_scale_changed_handler = Callback<AgileHandler>(
++          [task_runner, notify](IUISettings*, IInspectable*) -> HRESULT {
++            if (task_runner->BelongsToCurrentThread()) {
++              notify.Run();
++            } else {
++              task_runner->PostTask(FROM_HERE, base::BindOnce(notify));
++            }
++            return S_OK;
++          });
++    } else {
++      // Without a task runner, preserve the original apartment affinity.
++      text_scale_changed_handler = Callback<TextScaleChangedEventHandler>(
++          this, &UwpTextScaleFactorImpl::OnTextScaleFactorChanged);
++    }
+     if (text_scale_changed_handler) {
+       HRESULT hr = ui_settings_com_object_->add_TextScaleFactorChanged(
+           text_scale_changed_handler.Get(), &text_scale_factor_changed_token_);
+@@ -109,6 +146,7 @@
+ 
+   ~UwpTextScaleFactorImpl() override {
+     DCHECK_CALLED_ON_VALID_THREAD(thread_checker_);
++    weak_factory_.InvalidateWeakPtrs();
+ 
+     // Release the callback if we've registered one and free our COM objects.
+     if (ui_settings_com_object_) {
+@@ -123,7 +161,9 @@
+       ui_settings_com_object_.Reset();
+     }
+ 
+-    g_default_instance_cleaned_up = true;
++    if (is_default_instance_) {
++      g_default_instance_cleaned_up = true;
++    }
+   }
+ 
+   float GetTextScaleFactor() const override {
+@@ -154,15 +194,22 @@
+ 
+  private:
+   HRESULT OnTextScaleFactorChanged(IUISettings*, IInspectable*) {
++    NotifyOnOwnerThread();
++    return S_OK;
++  }
++
++  void NotifyOnOwnerThread() {
++    DCHECK_CALLED_ON_VALID_THREAD(thread_checker_);
+     NotifyUwpTextScaleFactorChanged();
+-    return S_OK;
+   }
+ 
+   std::unique_ptr<base::win::ScopedCOMInitializer> scoped_com_initializer_;
+   ComPtr<IUISettings2> ui_settings_com_object_;
+   EventRegistrationToken text_scale_factor_changed_token_;
++  const bool is_default_instance_;
+ 
+   THREAD_CHECKER(thread_checker_);
++  base::WeakPtrFactory<UwpTextScaleFactorImpl> weak_factory_{this};
+ };
+ 
+ }  // namespace
+@@ -197,6 +244,12 @@
+   g_implementation_for_testing = mock_impl;
+ }
+ 
++std::unique_ptr<UwpTextScaleFactor> UwpTextScaleFactor::CreateForTesting(
++    IUISettings2* ui_settings) {
++  CHECK(ui_settings);
++  return std::make_unique<UwpTextScaleFactorImpl>(ui_settings, false);
++}
++
+ UwpTextScaleFactor* UwpTextScaleFactor::Instance() {
+   static base::LazyInstance<UwpTextScaleFactorImpl>::DestructorAtExit instance;
+ 
+diff --git a/ui/display/win/uwp_text_scale_factor.h b/ui/display/win/uwp_text_scale_factor.h
+index b8f61056f39be902129e2fd79464762b0649a059..e88697ea5f1492e62bab2f90a3694e5fba1d949d 100644
+--- a/ui/display/win/uwp_text_scale_factor.h
++++ b/ui/display/win/uwp_text_scale_factor.h
+@@ -5,8 +5,14 @@
+ #ifndef UI_DISPLAY_WIN_UWP_TEXT_SCALE_FACTOR_H_
+ #define UI_DISPLAY_WIN_UWP_TEXT_SCALE_FACTOR_H_
+ 
++#include <memory>
++
+ #include "base/observer_list.h"
+ #include "ui/display/display_export.h"
++
++namespace ABI::Windows::UI::ViewManagement {
++struct IUISettings2;
++}
+ 
+ namespace display {
+ namespace win {
+@@ -58,6 +64,10 @@
+   // responsible for cleaning up this object.
+   static void SetImplementationForTesting(UwpTextScaleFactor* mock_impl);
+ 
++  // Creates a separate instance backed by a test UISettings implementation.
++  static std::unique_ptr<UwpTextScaleFactor> CreateForTesting(
++      ABI::Windows::UI::ViewManagement::IUISettings2* ui_settings);
++
+  protected:
+   UwpTextScaleFactor();
+   void NotifyUwpTextScaleFactorChanged();
