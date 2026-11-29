@@ -1,0 +1,533 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: zuohuiyang <zuohuiyang@foxmail.com>
+Date: Sun, 29 Nov 2026 12:00:00 +0800
+Subject: perf: defer Windows font manager creation until first use
+
+H30 from the retained Windows SSD startup experiment.
+Keep this Electron dependency patch as an experimental implementation;
+it is not an upstream acceptance claim. See research/windows-startup-19/
+for individual comparisons and functional evidence. Any general-purpose
+change should be proposed to its native upstream before a dependency roll.
+
+diff --git a/ui/gfx/win/direct_write.cc b/ui/gfx/win/direct_write.cc
+index 83a95525a4db9fe7ed18325b17ca0105052aa347..7ae3982abe597abfd32bdd2cc76408baae7411be 100644
+--- a/ui/gfx/win/direct_write.cc
++++ b/ui/gfx/win/direct_write.cc
+@@ -14,12 +14,14 @@
+ #include <string_view>
+ 
+ #include "base/debug/alias.h"
++#include "base/functional/bind.h"
+ #include "base/notreached.h"
+ #include "base/strings/utf_string_conversions.h"
+ #include "base/trace_event/trace_event.h"
+ #include "skia/ext/font_utils.h"
+ #include "third_party/skia/include/core/SkFontMgr.h"
+ #include "third_party/skia/include/ports/SkTypeface_win.h"
++#include "ui/gfx/win/deferred_font_manager.h"
+ 
+ namespace gfx {
+ namespace win {
+@@ -28,6 +30,7 @@
+ 
+ // Pointer to the global IDWriteFactory interface.
+ IDWriteFactory* g_direct_write_factory = nullptr;
++bool g_defer_font_manager = false;
+ 
+ // Used in tests to allow a known font to masquerade as a locally installed
+ // font. Usually this is the Ahem.ttf font. Leaked at shutdown.
+@@ -130,14 +133,18 @@
+ 
+ void CreateDWriteFactory(IDWriteFactory** factory) {
+   Microsoft::WRL::ComPtr<IUnknown> factory_unknown;
+-  HRESULT hr =
+-      DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
+-                          &factory_unknown);
++  HRESULT hr = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED,
++                                   __uuidof(IDWriteFactory), &factory_unknown);
+   if (FAILED(hr)) {
+     base::debug::Alias(&hr);
+     NOTREACHED();
+   }
+   factory_unknown.CopyTo(factory);
++}
++
++void SetDeferredDirectWriteFontManagerEnabled(bool enabled) {
++  CHECK(!g_direct_write_factory);
++  g_defer_font_manager = enabled;
+ }
+ 
+ void InitializeDirectWrite() {
+@@ -163,9 +170,19 @@
+     DCHECK(!should_use_collection);
+   }
+ 
+-  sk_sp<SkFontMgr> direct_write_font_mgr = SkFontMgr_New_DirectWrite(
+-      factory.Get(), should_use_collection ? collection.Get() : nullptr);
+-  CHECK(!!direct_write_font_mgr);
++  auto create_manager = base::BindOnce(
++      [](Microsoft::WRL::ComPtr<IDWriteFactory> factory,
++         Microsoft::WRL::ComPtr<IDWriteFontCollection> collection,
++         bool use_collection) {
++        auto manager = SkFontMgr_New_DirectWrite(
++            factory.Get(), use_collection ? collection.Get() : nullptr);
++        CHECK(manager);
++        return manager;
++      },
++      factory, collection, should_use_collection);
++  sk_sp<SkFontMgr> direct_write_font_mgr =
++      g_defer_font_manager ? MakeDeferredFontManager(std::move(create_manager))
++                           : std::move(create_manager).Run();
+ 
+   // Override the default skia font manager. This must be called before any
+   // use of the skia font manager is done (e.g. before any call to
+@@ -177,8 +194,9 @@
+   // Some unittests may access this accessor without any previous call to
+   // |InitializeDirectWrite|. A call to |InitializeDirectWrite| after this
+   // function being called is still invalid.
+-  if (!g_direct_write_factory)
++  if (!g_direct_write_factory) {
+     InitializeDirectWrite();
++  }
+   return g_direct_write_factory;
+ }
+ 
+@@ -199,15 +217,17 @@
+ 
+   // Get the string length.
+   UINT32 length = 0;
+-  if (FAILED(names->GetStringLength(index, &length)))
+-    return std::nullopt;
++  if (FAILED(names->GetStringLength(index, &length))) {
++    return std::nullopt;
++  }
+ 
+   // The output buffer length needs to be one larger to receive the NUL
+   // character.
+   std::wstring buffer;
+   buffer.resize(length + 1);
+-  if (FAILED(names->GetString(index, &buffer[0], buffer.size())))
+-    return std::nullopt;
++  if (FAILED(names->GetString(index, &buffer[0], buffer.size()))) {
++    return std::nullopt;
++  }
+ 
+   // Shrink the string to fit the actual length.
+   buffer.resize(length);
+diff --git a/ui/gfx/win/direct_write.h b/ui/gfx/win/direct_write.h
+index 7d3911af5ce21035ee5bc478c3b51abef9cc7553..15fc325958452692a40ff8fef9202f236fa0ad3f 100644
+--- a/ui/gfx/win/direct_write.h
++++ b/ui/gfx/win/direct_write.h
+@@ -21,6 +21,10 @@
+ 
+ COMPONENT_EXPORT(GFX)
+ const std::vector<base::FilePath>* GetSideloadedFontsForTesting();
++
++// Call only before font initialization. Other embedders retain eager creation.
++COMPONENT_EXPORT(GFX)
++void SetDeferredDirectWriteFontManagerEnabled(bool enabled);
+ 
+ COMPONENT_EXPORT(GFX) void InitializeDirectWrite();
+ 
+diff --git a/ui/gfx/BUILD.gn b/ui/gfx/BUILD.gn
+index de9d0f89cc6b693f42f95328aaddbd2154dc3706..74d2a287986fb7261569d6751196597f97af3533 100644
+--- a/ui/gfx/BUILD.gn
++++ b/ui/gfx/BUILD.gn
+@@ -327,6 +327,8 @@
+       "win/crash_id_helper.h",
+       "win/d3d_shared_fence.cc",
+       "win/d3d_shared_fence.h",
++      "win/deferred_font_manager.cc",
++      "win/deferred_font_manager.h",
+       "win/direct_write.cc",
+       "win/direct_write.h",
+       "win/gdi_util.cc",
+diff --git a/ui/gfx/win/deferred_font_manager.cc b/ui/gfx/win/deferred_font_manager.cc
+new file mode 100644
+index 0000000000000000000000000000000000000000..c1c59d188ea978d808c17bb5acd524db57fffd0c
+--- /dev/null
++++ b/ui/gfx/win/deferred_font_manager.cc
+@@ -0,0 +1,98 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "ui/gfx/win/deferred_font_manager.h"
++
++#include <mutex>
++#include <utility>
++
++#include "base/check.h"
++#include "third_party/skia/include/core/SkData.h"
++#include "third_party/skia/include/core/SkStream.h"
++#include "third_party/skia/include/core/SkTypeface.h"
++
++namespace gfx::win {
++namespace {
++
++class DeferredFontManager final : public SkFontMgr {
++ public:
++  explicit DeferredFontManager(base::OnceCallback<sk_sp<SkFontMgr>()> factory)
++      : factory_(std::move(factory)) {
++    CHECK(factory_);
++  }
++
++ private:
++  SkFontMgr* Delegate() const {
++    std::call_once(once_, [this] {
++      delegate_ = std::move(factory_).Run();
++      CHECK(delegate_);
++    });
++    return delegate_.get();
++  }
++
++  int onCountFamilies() const override { return Delegate()->countFamilies(); }
++  void onGetFamilyName(int index, SkString* name) const override {
++    Delegate()->getFamilyName(index, name);
++  }
++  sk_sp<SkFontStyleSet> onCreateStyleSet(int index) const override {
++    return Delegate()->createStyleSet(index);
++  }
++  sk_sp<SkFontStyleSet> onMatchFamily(const char name[]) const override {
++    return Delegate()->matchFamily(name);
++  }
++  sk_sp<SkTypeface> onMatchFamilyStyle(
++      const char name[],
++      const SkFontStyle& style) const override {
++    return Delegate()->matchFamilyStyle(name, style);
++  }
++  sk_sp<SkTypeface> onMatchFamilyStyleCharacter(
++      const char name[],
++      const SkFontStyle& style,
++      const char* languages[],
++      int language_count,
++      SkUnichar character) const override {
++    return Delegate()->matchFamilyStyleCharacter(name, style, languages,
++                                                 language_count, character);
++  }
++  sk_sp<SkTypeface> onMatch(const Request& request) const override {
++    return Delegate()->match(request);
++  }
++  sk_sp<SkTypeface> onFallback(const Request& request) const override {
++    return Delegate()->fallback(request);
++  }
++  sk_sp<SkTypeface> onMakeFromData(sk_sp<SkData> data,
++                                   int index) const override {
++    return Delegate()->makeFromData(std::move(data), index);
++  }
++  sk_sp<SkTypeface> onMakeFromStreamIndex(std::unique_ptr<SkStreamAsset> stream,
++                                          int index) const override {
++    return Delegate()->makeFromStream(std::move(stream), index);
++  }
++  sk_sp<SkTypeface> onMakeFromStreamArgs(
++      std::unique_ptr<SkStreamAsset> stream,
++      const SkFontArguments& args) const override {
++    return Delegate()->makeFromStream(std::move(stream), args);
++  }
++  sk_sp<SkTypeface> onMakeFromFile(const char path[],
++                                   int index) const override {
++    return Delegate()->makeFromFile(path, index);
++  }
++  sk_sp<SkTypeface> onLegacyMakeTypeface(const char name[],
++                                         SkFontStyle style) const override {
++    return Delegate()->legacyMakeTypeface(name, style);
++  }
++
++  mutable std::once_flag once_;
++  mutable base::OnceCallback<sk_sp<SkFontMgr>()> factory_;
++  mutable sk_sp<SkFontMgr> delegate_;
++};
++
++}  // namespace
++
++sk_sp<SkFontMgr> MakeDeferredFontManager(
++    base::OnceCallback<sk_sp<SkFontMgr>()> factory) {
++  return sk_make_sp<DeferredFontManager>(std::move(factory));
++}
++
++}  // namespace gfx::win
+diff --git a/ui/gfx/win/deferred_font_manager.h b/ui/gfx/win/deferred_font_manager.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..4566921e6f9b27a80cc213375f17c3c804fe21e4
+--- /dev/null
++++ b/ui/gfx/win/deferred_font_manager.h
+@@ -0,0 +1,23 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef UI_GFX_WIN_DEFERRED_FONT_MANAGER_H_
++#define UI_GFX_WIN_DEFERRED_FONT_MANAGER_H_
++
++#include "base/component_export.h"
++#include "base/functional/callback.h"
++#include "third_party/skia/include/core/SkFontMgr.h"
++
++namespace gfx::win {
++
++// Keeps the default-manager override in its original startup position, while
++// constructing its delegate once on the first font operation. The supplied
++// factory must not reenter this manager during construction.
++COMPONENT_EXPORT(GFX)
++sk_sp<SkFontMgr> MakeDeferredFontManager(
++    base::OnceCallback<sk_sp<SkFontMgr>()> factory);
++
++}  // namespace gfx::win
++
++#endif  // UI_GFX_WIN_DEFERRED_FONT_MANAGER_H_
+diff --git a/ui/gfx/h30_validation/BUILD.gn b/ui/gfx/h30_validation/BUILD.gn
+new file mode 100644
+index 0000000000000000000000000000000000000000..962a042d1b5a3727472915f29c0c0cc94fd62472
+--- /dev/null
++++ b/ui/gfx/h30_validation/BUILD.gn
+@@ -0,0 +1,18 @@
++import("//testing/test.gni")
++
++assert(is_win)
++test("deferred_font_manager_unittests") {
++  sources = [
++    "//ui/gfx/win/deferred_font_manager.cc",
++    "//ui/gfx/win/deferred_font_manager.h",
++    "deferred_font_manager_unittest.cc",
++    "test_main.cc",
++  ]
++  deps = [
++    "//base",
++    "//base/test:test_support",
++    "//skia",
++    "//testing/gtest",
++  ]
++  libs = [ "dwrite.lib" ]
++}
+diff --git a/ui/gfx/h30_validation/test_main.cc b/ui/gfx/h30_validation/test_main.cc
+new file mode 100644
+index 0000000000000000000000000000000000000000..7a9f0e04e32a9f82ade02e702827b177204d8f4e
+--- /dev/null
++++ b/ui/gfx/h30_validation/test_main.cc
+@@ -0,0 +1,10 @@
++#include "base/functional/bind.h"
++#include "base/test/launcher/unit_test_launcher.h"
++#include "base/test/test_suite.h"
++
++int main(int argc, char** argv) {
++  base::TestSuite suite(argc, argv);
++  return base::LaunchUnitTests(
++      argc, argv,
++      base::BindOnce(&base::TestSuite::Run, base::Unretained(&suite)));
++}
+diff --git a/ui/gfx/h30_validation/deferred_font_manager_unittest.cc b/ui/gfx/h30_validation/deferred_font_manager_unittest.cc
+new file mode 100644
+index 0000000000000000000000000000000000000000..4b0d0860da1cd83373ab78c9746606383bf93e35
+--- /dev/null
++++ b/ui/gfx/h30_validation/deferred_font_manager_unittest.cc
+@@ -0,0 +1,210 @@
++#include "ui/gfx/win/deferred_font_manager.h"
++
++#include <dwrite.h>
++#include <wrl/client.h>
++
++#include <array>
++#include <atomic>
++#include <barrier>
++#include <memory>
++#include <string>
++#include <thread>
++#include <utility>
++#include <vector>
++
++#include "base/files/file_path.h"
++#include "base/files/file_util.h"
++#include "base/functional/bind.h"
++#include "testing/gtest/include/gtest/gtest.h"
++#include "third_party/skia/include/core/SkData.h"
++#include "third_party/skia/include/core/SkStream.h"
++#include "third_party/skia/include/core/SkString.h"
++#include "third_party/skia/include/core/SkTypeface.h"
++#include "third_party/skia/include/ports/SkTypeface_win.h"
++
++namespace {
++
++using Factory = Microsoft::WRL::ComPtr<IDWriteFactory>;
++Factory CreateFactory() {
++  Factory factory;
++  EXPECT_EQ(S_OK, DWriteCreateFactory(
++                      DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
++                      reinterpret_cast<IUnknown**>(factory.GetAddressOf())));
++  return factory;
++}
++
++sk_sp<SkFontMgr> Deferred(Factory factory, std::atomic<int>* calls) {
++  return gfx::win::MakeDeferredFontManager(base::BindOnce(
++      [](Factory factory, std::atomic<int>* calls) {
++        ++*calls;
++        return SkFontMgr_New_DirectWrite(factory.Get());
++      },
++      std::move(factory), calls));
++}
++
++void EqualFace(const sk_sp<SkTypeface>& a, const sk_sp<SkTypeface>& b) {
++  ASSERT_EQ(!!a, !!b);
++  if (!a) {
++    return;
++  }
++  SkString x, y;
++  a->getFamilyName(&x);
++  b->getFamilyName(&y);
++  EXPECT_EQ(x, y);
++  EXPECT_EQ(a->fontStyle(), b->fontStyle());
++  EXPECT_EQ(a->countGlyphs(), b->countGlyphs());
++  EXPECT_EQ(a->getUnitsPerEm(), b->getUnitsPerEm());
++  for (SkUnichar character : {0x41, 0x4e2d, 0x1f600}) {
++    EXPECT_EQ(a->unicharToGlyph(character), b->unicharToGlyph(character));
++  }
++}
++
++TEST(DeferredFontManager, ConstructionAndReferencesDoNotInitialize) {
++  std::atomic<int> calls{0};
++  auto lazy = Deferred(CreateFactory(), &calls);
++  auto reference = lazy;
++  EXPECT_EQ(0, calls.load());
++  reference.reset();
++  lazy.reset();
++  EXPECT_EQ(0, calls.load());
++}
++
++TEST(DeferredFontManager, UnusedFactoryCaptureIsReleased) {
++  auto lifetime = std::make_shared<int>(42);
++  std::weak_ptr<int> weak = lifetime;
++  auto lazy = gfx::win::MakeDeferredFontManager(base::BindOnce(
++      [](std::shared_ptr<int> captured) { return SkFontMgr::RefEmpty(); },
++      lifetime));
++  lifetime.reset();
++  EXPECT_FALSE(weak.expired());
++  lazy.reset();
++  EXPECT_TRUE(weak.expired());
++}
++
++TEST(DeferredFontManager, FirstOperationInitializesOnlyOnce) {
++  std::atomic<int> calls{0};
++  auto lazy = Deferred(CreateFactory(), &calls);
++  EXPECT_GT(lazy->countFamilies(), 0);
++  auto family = lazy->matchFamily("Arial");
++  ASSERT_TRUE(family);
++  EXPECT_GT(family->count(), 0);
++  EXPECT_GT(lazy->countFamilies(), 0);
++  EXPECT_EQ(1, calls.load());
++}
++
++TEST(DeferredFontManager, EightConcurrentFirstConsumersShareOneDelegate) {
++  std::atomic<int> calls{0};
++  auto lazy = Deferred(CreateFactory(), &calls);
++  std::barrier start(8);
++  std::array<int, 8> counts{};
++  std::vector<std::thread> threads;
++  for (size_t index = 0; index < counts.size(); ++index) {
++    threads.emplace_back([&, index] {
++      start.arrive_and_wait();
++      counts[index] = lazy->countFamilies();
++      auto face = lazy->legacyMakeTypeface("Arial", SkFontStyle());
++      EXPECT_TRUE(face);
++    });
++  }
++  for (auto& thread : threads) {
++    thread.join();
++  }
++  EXPECT_GT(counts.front(), 0);
++  for (int count : counts) {
++    EXPECT_EQ(counts.front(), count);
++  }
++  EXPECT_EQ(1, calls.load());
++}
++
++TEST(DeferredFontManager, FamilyEnumerationAndStyleSetsMatchEagerManager) {
++  auto factory = CreateFactory();
++  auto eager = SkFontMgr_New_DirectWrite(factory.Get());
++  std::atomic<int> calls{0};
++  auto lazy = Deferred(factory, &calls);
++  ASSERT_EQ(eager->countFamilies(), lazy->countFamilies());
++  for (int index = 0; index < eager->countFamilies(); ++index) {
++    SkString a, b;
++    eager->getFamilyName(index, &a);
++    lazy->getFamilyName(index, &b);
++    ASSERT_EQ(a, b);
++    auto x = eager->createStyleSet(index);
++    auto y = lazy->createStyleSet(index);
++    ASSERT_TRUE(x && y);
++    ASSERT_EQ(x->count(), y->count());
++    for (int style_index = 0; style_index < x->count(); ++style_index) {
++      SkFontStyle x_style, y_style;
++      SkString x_name, y_name;
++      x->getStyle(style_index, &x_style, &x_name);
++      y->getStyle(style_index, &y_style, &y_name);
++      ASSERT_EQ(x_style, y_style);
++      ASSERT_EQ(x_name, y_name);
++    }
++  }
++  EXPECT_EQ(1, calls.load());
++}
++
++TEST(DeferredFontManager, MatchingFallbackAndModernRequestsMatchEagerManager) {
++  auto factory = CreateFactory();
++  auto eager = SkFontMgr_New_DirectWrite(factory.Get());
++  std::atomic<int> calls{0};
++  auto lazy = Deferred(factory, &calls);
++  const char* languages[] = {"en", "zh-CN"};
++  for (const char* name :
++       {"Arial", "Microsoft YaHei", "Segoe UI Emoji", "missing-font-h30"}) {
++    EXPECT_EQ(eager->matchFamily(name)->count(),
++              lazy->matchFamily(name)->count());
++    for (auto style :
++         {SkFontStyle(), SkFontStyle::Bold(), SkFontStyle::Italic()}) {
++      EqualFace(eager->matchFamilyStyle(name, style),
++                lazy->matchFamilyStyle(name, style));
++      EqualFace(eager->legacyMakeTypeface(name, style),
++                lazy->legacyMakeTypeface(name, style));
++      for (SkUnichar character : {0x41, 0x4e2d, 0x1f600}) {
++        EqualFace(eager->matchFamilyStyleCharacter(name, style, languages, 2,
++                                                   character),
++                  lazy->matchFamilyStyleCharacter(name, style, languages, 2,
++                                                  character));
++        std::array<SkFontMgr::Request::CMapEntry, 1> cmap{{{character, 0}}};
++        std::array<const char*, 2> locale{{"en", "zh-CN"}};
++        SkFontMgr::Request request{};
++        request.familyName = name;
++        request.cmapEntries = cmap;
++        request.bcp47 = locale;
++        EqualFace(eager->match(request), lazy->match(request));
++        EqualFace(eager->fallback(request), lazy->fallback(request));
++      }
++    }
++  }
++  EqualFace(eager->legacyMakeTypeface(nullptr, SkFontStyle()),
++            lazy->legacyMakeTypeface(nullptr, SkFontStyle()));
++  EXPECT_EQ(1, calls.load());
++}
++
++TEST(DeferredFontManager, DataStreamsArgumentsAndFilesMatchEagerManager) {
++  auto factory = CreateFactory();
++  auto eager = SkFontMgr_New_DirectWrite(factory.Get());
++  std::atomic<int> calls{0};
++  auto lazy = Deferred(factory, &calls);
++  std::string bytes;
++  ASSERT_TRUE(base::ReadFileToString(
++      base::FilePath(L"C:\\Windows\\Fonts\\arial.ttf"), &bytes));
++  auto data = SkData::MakeWithCopy(bytes.data(), bytes.size());
++  EqualFace(eager->makeFromData(data, 0), lazy->makeFromData(data, 0));
++  EqualFace(eager->makeFromStream(SkMemoryStream::Make(data), 0),
++            lazy->makeFromStream(SkMemoryStream::Make(data), 0));
++  SkFontArguments args;
++  args.setCollectionIndex(0);
++  EqualFace(eager->makeFromStream(SkMemoryStream::Make(data), args),
++            lazy->makeFromStream(SkMemoryStream::Make(data), args));
++  EqualFace(eager->makeFromFile("C:/Windows/Fonts/arial.ttf", 0),
++            lazy->makeFromFile("C:/Windows/Fonts/arial.ttf", 0));
++  EqualFace(eager->makeFromFile("C:/nonexistent-h30-font.ttf", 0),
++            lazy->makeFromFile("C:/nonexistent-h30-font.ttf", 0));
++  const char invalid[] = "invalid-font-data";
++  auto invalid_data = SkData::MakeWithCopy(invalid, sizeof(invalid));
++  EqualFace(eager->makeFromData(invalid_data),
++            lazy->makeFromData(invalid_data));
++  EXPECT_EQ(1, calls.load());
++}
++
++}  // namespace

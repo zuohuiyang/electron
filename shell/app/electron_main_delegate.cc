@@ -69,6 +69,7 @@
 
 #include "base/win/win_util.h"
 #include "chrome/child/v8_crashpad_support_win.h"
+#include "ui/gfx/win/direct_write.h"
 #endif
 
 #if BUILDFLAG(IS_LINUX)
@@ -355,6 +356,9 @@ void ElectronMainDelegate::PreSandboxStartup() {
 #endif
 
   if (IsBrowserProcess()) {
+#if BUILDFLAG(IS_WIN)
+    gfx::win::SetDeferredDirectWriteFontManagerEnabled(true);
+#endif
     // Only append arguments for browser process.
 
     // Allow file:// URIs to read other file:// URIs by default.
