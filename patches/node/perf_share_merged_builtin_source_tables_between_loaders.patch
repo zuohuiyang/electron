@@ -1,0 +1,132 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: zuohuiyang <zuohuiyang@foxmail.com>
+Date: Sun, 29 Nov 2026 12:00:00 +0800
+Subject: perf: share merged builtin source tables between loaders
+
+H7 from the retained Windows SSD startup experiment.
+Keep this Electron dependency patch as an experimental implementation;
+it is not an upstream acceptance claim. See research/windows-startup-19/
+for individual comparisons and functional evidence. Any general-purpose
+change should be proposed to its native upstream before a dependency roll.
+
+diff --git a/tools/js2c.cc b/tools/js2c.cc
+index 1a7b6ec6e6c51cf947694fac5dfd860b345d478f..c9b865d4b23a464da02f591256680c0526b6fb2f 100644
+--- a/tools/js2c.cc
++++ b/tools/js2c.cc
+@@ -193,11 +193,7 @@
+ }  // anonymous namespace
+ 
+ void BuiltinLoader::LoadJavaScriptSource() {
+-  BuiltinSourceMap map = *source_.read();
+-  BuiltinSourceMap new_map = *global_source_map.read();
+-
+-  map.merge(new_map);
+-  source_ = ThreadsafeCopyOnWrite<BuiltinSourceMap>(map);
++  source_ = global_source_map;
+ }
+ 
+ void RegisterExternalReferencesForInternalizedBuiltinCode(
+@@ -236,11 +232,16 @@
+ }  // anonymous namespace
+ 
+ void BuiltinLoader::LoadEmbedderJavaScriptSource() {
+-  BuiltinSourceMap map = *source_.read();
+-  BuiltinSourceMap new_map = *global_source_map.read();
+-
+-  map.merge(new_map);
+-  source_ = ThreadsafeCopyOnWrite<BuiltinSourceMap>(map);
++  // Both generated source tables are immutable. Merge them once, preserving
++  // Node's entries on duplicate ids, then let each loader share the result.
++  // Later per-loader additions still detach through ThreadsafeCopyOnWrite.
++  static const ThreadsafeCopyOnWrite<BuiltinSourceMap> shared_source = [this] {
++    BuiltinSourceMap map = *source_.read();
++    auto embedder_sources = global_source_map.read();
++    map.insert(embedder_sources->begin(), embedder_sources->end());
++    return ThreadsafeCopyOnWrite<BuiltinSourceMap>(std::move(map));
++  }();
++  source_ = shared_source;
+ }
+ 
+ void EmbedderRegisterExternalReferencesForInternalizedBuiltinCode(
+diff --git a/test/cctest/test_per_process.cc b/test/cctest/test_per_process.cc
+index 7a6f53d56222c1ce9648410203a70af1de98d90f..062bcc0c0332802d3766a9647dd59160a72a52da 100644
+--- a/test/cctest/test_per_process.cc
++++ b/test/cctest/test_per_process.cc
+@@ -4,7 +4,10 @@
+ #include "gtest/gtest.h"
+ #include "node_test_fixture.h"
+ 
++#include <atomic>
+ #include <string>
++#include <thread>
++#include <vector>
+ 
+ using node::builtins::BuiltinLoader;
+ using node::builtins::BuiltinSourceMap;
+@@ -13,6 +16,14 @@
+  protected:
+   static const BuiltinSourceMap get_sources_for_test() {
+     return *BuiltinLoader().source_.read();
++  }
++
++  static const BuiltinSourceMap* source_address(const BuiltinLoader& loader) {
++    return &*loader.source_.read();
++  }
++
++  static void erase_source(BuiltinLoader& loader, const char* id) {
++    loader.source_.write()->erase(id);
+   }
+ };
+ 
+@@ -29,4 +40,51 @@
+   })) << "BuiltinLoader::source_ should have some 16bit items";
+ }
+ 
++TEST_F(PerProcessTest, SharedSourcesDetachOnMutation) {
++  BuiltinLoader first;
++  BuiltinLoader second;
++  ASSERT_TRUE(first.Exists("fs"));
++  ASSERT_TRUE(first.Exists("original-fs"));
++  ASSERT_TRUE(first.Exists("internal/electron/js2c/browser_init"));
++  EXPECT_EQ(source_address(first), source_address(second));
++
++  erase_source(first, "fs");
++  EXPECT_FALSE(first.Exists("fs"));
++  EXPECT_TRUE(second.Exists("fs"));
++  EXPECT_TRUE(first.Exists("original-fs"));
++  EXPECT_NE(source_address(first), source_address(second));
++
++  BuiltinLoader third;
++  EXPECT_TRUE(third.Exists("fs"));
++  EXPECT_EQ(source_address(second), source_address(third));
++}
++
++TEST_F(PerProcessTest, ConcurrentSourceInitialization) {
++  constexpr int kThreads = 8;
++  std::atomic<int> ready{0};
++  std::atomic<bool> start{false};
++  std::atomic<int> failures{0};
++  std::vector<std::thread> threads;
++  for (int i = 0; i < kThreads; ++i) {
++    threads.emplace_back([&] {
++      ready.fetch_add(1);
++      while (!start.load()) std::this_thread::yield();
++      for (int j = 0; j < 25; ++j) {
++        BuiltinLoader loader;
++        if (!loader.Exists("fs") || !loader.Exists("original-fs") ||
++            !loader.Exists("internal/electron/js2c/browser_init")) {
++          failures.fetch_add(1);
++        }
++        erase_source(loader, "fs");
++        if (loader.Exists("fs")) failures.fetch_add(1);
++      }
++    });
++  }
++  while (ready.load() != kThreads) std::this_thread::yield();
++  start.store(true);
++  for (auto& thread : threads) thread.join();
++  EXPECT_EQ(failures.load(), 0);
++  EXPECT_TRUE(BuiltinLoader().Exists("fs"));
++}
++
+ }  // end namespace
