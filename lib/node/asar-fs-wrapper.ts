@@ -1803,18 +1803,6 @@ export const wrapFsWithAsar = (fs: Record<string, any>) => {
     };
   }
 
-  function invokeWithNoAsar(func: Function) {
-    return function (this: any) {
-      const processNoAsarOriginalValue = process.noAsar;
-      process.noAsar = true;
-      try {
-        return func.apply(this, arguments);
-      } finally {
-        process.noAsar = processNoAsarOriginalValue;
-      }
-    };
-  }
-
   //
   // fd-based access to packed entries: fs.open / fs.openSync /
   // fs.promises.open and everything built on them (fs.createReadStream,
@@ -2450,29 +2438,32 @@ export const wrapFsWithAsar = (fs: Record<string, any>) => {
   // are the only remaining consumers of Archive::CopyFileOut.
   overrideAPISync(process, 'dlopen', 1);
   overrideAPISync(Module._extensions, '.node', 1);
+};
 
-  const overrideChildProcess = (childProcess: Record<string, any>) => {
-    // Executing a command string containing a path to an asar archive
-    // confuses `childProcess.execFile`, which is internally called by
-    // `childProcess.{exec,execSync}`, causing Electron to consider the full
-    // command as a single path to an archive.
-    const { exec, execSync } = childProcess;
-    childProcess.exec = invokeWithNoAsar(exec);
-    childProcess.exec[util.promisify.custom] = assignFunctionName(
-      'exec',
-      invokeWithNoAsar(exec[util.promisify.custom])
-    );
-    childProcess.execSync = invokeWithNoAsar(execSync);
+export const wrapChildProcessWithAsar = (childProcess: Record<string, any>) => {
+  function invokeWithNoAsar(func: Function) {
+    return function (this: any) {
+      const processNoAsarOriginalValue = process.noAsar;
+      process.noAsar = true;
+      try {
+        return func.apply(this, arguments);
+      } finally {
+        process.noAsar = processNoAsarOriginalValue;
+      }
+    };
+  }
 
-    overrideAPI(childProcess, 'execFile');
-    overrideAPISync(childProcess, 'execFileSync');
-  };
+  // Executing a command string containing a path to an asar archive
+  // confuses `childProcess.execFile`, which is internally called by
+  // `childProcess.{exec,execSync}`, causing Electron to consider the full
+  // command as a single path to an archive.
+  const { exec, execSync } = childProcess;
+  childProcess.exec = invokeWithNoAsar(exec);
+  childProcess.exec[util.promisify.custom] = assignFunctionName('exec', invokeWithNoAsar(exec[util.promisify.custom]));
+  childProcess.execSync = invokeWithNoAsar(execSync);
 
-  // `lib/node/init.ts` requires child_process straight after this runs (to
-  // hook `fork`), so there is nothing to gain from deferring this behind a
-  // Module._load hook -- and such a hook taxes every require() and is never
-  // reached by `import ... from 'node:child_process'`.
-  overrideChildProcess(require('child_process'));
+  overrideAPI(childProcess, 'execFile');
+  overrideAPISync(childProcess, 'execFileSync');
 };
 
 function getDirents(p: string, { 0: names, 1: types }: any[][]): Dirent[] {
