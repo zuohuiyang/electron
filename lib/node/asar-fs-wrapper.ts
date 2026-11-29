@@ -1,7 +1,7 @@
 import { Buffer } from 'buffer';
 import { Dirent, constants } from 'fs';
 import * as path from 'path';
-import * as util from 'util';
+import util = require('util');
 
 import type * as Crypto from 'crypto';
 import type * as os from 'os';
