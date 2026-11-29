@@ -1,0 +1,47 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: zuohuiyang <zuohuiyang@foxmail.com>
+Date: Sun, 29 Nov 2026 12:00:00 +0800
+Subject: perf: load fs promise helpers only when used
+
+H9 from the retained Windows SSD startup experiment.
+Keep this Electron dependency patch as an experimental implementation;
+it is not an upstream acceptance claim. See research/windows-startup-19/
+for individual comparisons and functional evidence. Any general-purpose
+change should be proposed to its native upstream before a dependency roll.
+
+diff --git a/lib/internal/fs/promises.js b/lib/internal/fs/promises.js
+index 860251e71c96a4485895a9d3d688f8fc7fd62bec..ac088834f21f6a5112d0d67492ec3266951b1fa2 100644
+--- a/lib/internal/fs/promises.js
++++ b/lib/internal/fs/promises.js
+@@ -110,7 +110,6 @@
+ const EventEmitter = require('events');
+ const { StringDecoder } = require('string_decoder');
+ const { kFSWatchStart, watch } = require('internal/fs/watchers');
+-const nonNativeWatcher = require('internal/fs/recursive_watch');
+ const { isIterable } = require('internal/streams/utils');
+ const assert = require('internal/assert');
+ 
+@@ -129,7 +128,6 @@
+ const kCloseSync = Symbol('kCloseSync');
+ 
+ const { kUsePromises } = binding;
+-const { Interface } = require('internal/readline/interface');
+ const {
+   kDeserialize, kTransfer, kTransferList, markTransferMode,
+ } = require('internal/worker/js_transferable');
+@@ -242,6 +240,7 @@
+   }
+ 
+   readLines(options = undefined) {
++    const { Interface } = require('internal/readline/interface');
+     return new Interface({
+       input: this.createReadStream(options),
+       crlfDelay: Infinity,
+@@ -2007,6 +2006,7 @@
+     // As of November 2022, libuv does not support recursive file watch on all platforms,
+     // e.g. Linux due to the limitations of inotify.
+     if (options.recursive && !isMacOS && !isWindows) {
++      const nonNativeWatcher = require('internal/fs/recursive_watch');
+       const watcher = new nonNativeWatcher.FSWatcher(options);
+       watcher[kFSWatchStart](filename);
+       yield* watcher;
