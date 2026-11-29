@@ -4,6 +4,8 @@
 
 #include <windows.h>  // windows.h must be included first
 
+#include <algorithm>
+#include <array>
 #include <memory>
 
 #include "base/base_paths.h"
@@ -28,8 +30,46 @@ class RuntimePreReader : public base::PlatformThread::Delegate {
   ~RuntimePreReader() override = default;
 
   void ThreadMain() override {
-    ::_WIN32_MEMORY_RANGE_ENTRY range = {runtime_, size_};
-    ::PrefetchVirtualMemory(::GetCurrentProcess(), 1, &range, 0);
+    // Node's embedded snapshot and built-in code caches live in .rdata.
+    // Read that section before the rest of the image so deserialization can
+    // overlap the remaining preread. Cover exactly the same image bytes.
+    const base::win::PEImage image(runtime_);
+    static constexpr std::array<BYTE, IMAGE_SIZEOF_SHORT_NAME> kDataName = {
+        '.', 'r', 'd', 'a', 't', 'a', 0, 0};
+    SIZE_T data_offset = 0;
+    SIZE_T data_size = 0;
+    for (WORD i = 0; i < image.GetNumSections(); ++i) {
+      const auto* section = image.GetSectionHeader(i);
+      if (std::ranges::equal(section->Name, kDataName) &&
+          section->VirtualAddress < size_) {
+        data_offset = section->VirtualAddress;
+        data_size =
+            std::min<SIZE_T>(section->Misc.VirtualSize, size_ - data_offset);
+        break;
+      }
+    }
+    if (data_size != 0) {
+      ::_WIN32_MEMORY_RANGE_ENTRY data = {image.RVAToAddr(data_offset),
+                                          data_size};
+      if (::PrefetchVirtualMemory(::GetCurrentProcess(), 1, &data, 0)) {
+        std::array<::_WIN32_MEMORY_RANGE_ENTRY, 2> remaining;
+        ULONG_PTR count = 0;
+        if (data_offset != 0)
+          remaining[count++] = {runtime_, data_offset};
+        const SIZE_T data_end = data_offset + data_size;
+        if (data_end < size_)
+          remaining[count++] = {image.RVAToAddr(data_end), size_ - data_end};
+        if (count != 0) {
+          ::PrefetchVirtualMemory(::GetCurrentProcess(), count,
+                                  remaining.data(), 0);
+        }
+        delete this;
+        return;
+      }
+    }
+    // Unusual images and a failed section preread retain the original hint.
+    ::_WIN32_MEMORY_RANGE_ENTRY whole_image = {runtime_, size_};
+    ::PrefetchVirtualMemory(::GetCurrentProcess(), 1, &whole_image, 0);
     delete this;
   }
 
