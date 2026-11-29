@@ -1,0 +1,450 @@
+[
+  {
+    "id": "H1",
+    "title": "默认启动器按需获取 Electron API",
+    "category": "retained",
+    "stage": "保留于最终 H31 组合；独立收益见上方逐项核验",
+    "finding": "仅本项改变 default_app.asar；单批 READY P50 观察减少 5.634 ms（5.89%）。新增 bootstrap 只用于说明不确定性，缺少独立第二轮。",
+    "issues": ""
+  },
+  {
+    "id": "H2",
+    "title": "精简网络接口查询",
+    "category": "retained",
+    "stage": "保留于最终 H31 组合；独立收益见上方逐项核验",
+    "finding": "原生查询均值约少 5.995 ms；整机记录与 H1 组合，不是 H2 单独收益。",
+    "issues": ""
+  },
+  {
+    "id": "H3",
+    "title": "字幕事件采用 agile 回调",
+    "category": "retained",
+    "stage": "保留于最终 H31 组合；独立收益见上方逐项核验",
+    "finding": "注册均值少 3.035 ms；整机单项数值缺失。",
+    "issues": ""
+  },
+  {
+    "id": "H4",
+    "title": "分离时钟与 libuv 子系统初始化",
+    "category": "retained",
+    "stage": "保留于最终 H31 组合；独立收益见上方逐项核验",
+    "finding": "首次时钟均值少 3.472 ms，成本有后移；不是同等启动节省。",
+    "issues": ""
+  },
+  {
+    "id": "H5",
+    "title": "按需探测 TCP 能力",
+    "category": "retained",
+    "stage": "保留于最终 H31 组合；独立收益见上方逐项核验",
+    "finding": "循环初始化少 1.283 ms，但循环 + 首次 TCP 合计仅少 0.124 ms。",
+    "issues": ""
+  },
+  {
+    "id": "H6",
+    "title": "文字缩放事件采用 agile 回调",
+    "category": "retained",
+    "stage": "保留于最终 H31 组合；独立收益见上方逐项核验",
+    "finding": "注册均值少 2.333 ms；没有本项单独整机启动对照。",
+    "issues": ""
+  },
+  {
+    "id": "H7",
+    "title": "共享只读 builtin 源码表",
+    "category": "retained",
+    "stage": "保留于最终 H31 组合；独立收益见上方逐项核验",
+    "finding": "全部 411 个源码指纹及并发隔离检查通过；19.67% 是 H1–H7 组合收益。",
+    "issues": ""
+  },
+  {
+    "id": "H8",
+    "title": "避免 util 命名空间枚举",
+    "category": "retained",
+    "stage": "保留于最终 H31 组合；独立收益见上方逐项核验",
+    "finding": "加载清单显示避免若干无关模块；整机单项耗时未测。",
+    "issues": ""
+  },
+  {
+    "id": "H9",
+    "title": "fs.promises 辅助模块按需加载",
+    "category": "retained",
+    "stage": "保留于最终 H31 组合；独立收益见上方逐项核验",
+    "finding": "5 个目标模块不再提前加载；不能用跨批百分比推独立贡献。",
+    "issues": ""
+  },
+  {
+    "id": "H10",
+    "title": "child_process 首次加载时包装",
+    "category": "retained",
+    "stage": "保留于最终 H31 组合；独立收益见上方逐项核验",
+    "finding": "无静态导入的入口减少 6 个预加载模块；首次真实使用同步完成。",
+    "issues": ""
+  },
+  {
+    "id": "H11",
+    "title": "默认启动器避免无用 fs 导出",
+    "category": "retained",
+    "stage": "保留于最终 H31 组合；独立收益见上方逐项核验",
+    "finding": "减少 2 个 stream 模块；22.11% / 18.21% 是组合两批，不能归给 H11。",
+    "issues": ""
+  },
+  {
+    "id": "H12",
+    "title": "stdin / protocol / fetch 的 stream 按需加载",
+    "category": "retained",
+    "stage": "保留于最终 H31 组合；独立收益见上方逐项核验",
+    "finding": "减少 17 个预加载模块；H1–H12 两轮总 READY 收益 20.62% / 22.12%。",
+    "issues": ""
+  },
+  {
+    "id": "H13",
+    "title": "TSF 首个输入消费者前初始化",
+    "category": "retained",
+    "stage": "保留于最终 H31 组合；独立收益见上方逐项核验",
+    "finding": "35.47% 来自 H1–H12 + H13 对原始版，不能全归给 H13；输入法成本后移仍需关注。",
+    "issues": "91 个候选测试与 84 个原源码测试对照：7 个新增测试通过，84 个既有结果一致，其中 2 个是原源码同样失败。第二次真实 TSF 激活崩溃也在原 eager 路径复现；单进程测试与真实输入兼容性边界保留。"
+  },
+  {
+    "id": "H14",
+    "title": "网络连接类型使用精细接口表",
+    "category": "audit",
+    "stage": "原型 / 候选补丁，未进入产品",
+    "finding": "本机接口字段一致，但 singbox_tun 的名称策略不能可靠重建，保守回退会消除局部优势。保留 VPN 配置，暂缓。",
+    "issues": ""
+  },
+  {
+    "id": "H15",
+    "title": "系统电源回调替代隐藏窗口",
+    "category": "parked",
+    "stage": "构建、功能和直接测量完成",
+    "finding": "10 项生命周期 / 线程 / 失败回退测试通过；直接对照重建 H1–H12 控制版，READY P50 回退 15.22%，首帧 P50 回退 4.03%，撤回。",
+    "issues": ""
+  },
+  {
+    "id": "H16",
+    "title": "浏览器辅助绑定按需加载",
+    "category": "retained",
+    "stage": "保留于最终 H31 组合；独立收益见上方逐项核验",
+    "finding": "直接相对 H13：P50 少 16.201 ms，但置信区间跨零，不能当可靠单项节省。",
+    "issues": ""
+  },
+  {
+    "id": "H17",
+    "title": "命令行解析优先系统 API set",
+    "category": "retained",
+    "stage": "保留于最终 H31 组合；独立收益见上方逐项核验",
+    "finding": "直接相对 H13+H16：P50 少 2.028 ms；区间跨零，首帧 P90 略有回退。",
+    "issues": ""
+  },
+  {
+    "id": "H18",
+    "title": "NLA 与网卡枚举并行",
+    "category": "audit",
+    "stage": "原生原型通过，产品设计否决",
+    "finding": "30 次联网字段 / 顺序对照一致，局部 P50 少 1.818 ms；但 scoped join 会让离线或 NLA 失败的早退路径额外等待网卡枚举。5 个文件、7 个测试仅准备，未编译或应用。",
+    "issues": ""
+  },
+  {
+    "id": "H19",
+    "title": "取消后台整映像预读",
+    "category": "parked",
+    "stage": "直接测量完成，源码恢复",
+    "finding": "相对 H17 组合观察到 READY P50 回退 18.29%、首帧回退 5.47%；区间跨零，不接受取消预读。冷启动也未验证。",
+    "issues": ""
+  },
+  {
+    "id": "H20",
+    "title": "更深层拦截 fs.promises 依赖加载",
+    "category": "parked",
+    "stage": "构建、功能和直接测量完成",
+    "finding": "8 种真实 API 入口通过，两版上游测试同为 11/12；只观察到 READY P50 +0.60%，首帧 P50/P90 回退，区间跨零，收益不足以支持新增拦截复杂度。",
+    "issues": "两版同一个 symlink EPERM 失败，不能归为 H20 新回归。"
+  },
+  {
+    "id": "H21",
+    "title": "进一步推迟 crypto / helper 导入",
+    "category": "audit",
+    "stage": "源码与实际模块加载审计",
+    "finding": "这些 helper 已不在既定基准启动路径上，继续改动无法据此证明 APP READY 收益，未改产品。",
+    "issues": ""
+  },
+  {
+    "id": "H22",
+    "title": "初始网络查询移到专用工作线程",
+    "category": "parked",
+    "stage": "原生 / 产品验证及组合测量完成，后续撤回",
+    "finding": "保持真实同步结果、后续查询串行与退出 join，52 项网络测试通过；性能只与 H23 一起测量。组合结果波动，诊断发现可能的加载器争用，H26 恢复同步查询。H31 不含该运行路径。",
+    "issues": "曾有链接磁盘不足、桌面 guard 拒绝、CPU guard 超时、控制器中断和截止时未完成批次；保留失败 / 中断，不拼接计分。"
+  },
+  {
+    "id": "H23",
+    "title": "固定 Huffman 表编译期生成",
+    "category": "retained",
+    "stage": "保留于最终 H31 组合；独立收益见上方逐项核验",
+    "finding": "表内容、DEFLATE/IDNA 与并发校验支持正确性；H22+H23 组合不能拆给 H23。最终 H31 不含 H22 运行路径。",
+    "issues": ""
+  },
+  {
+    "id": "H24",
+    "title": "优先预读 .rdata",
+    "category": "retained",
+    "stage": "保留于最终 H31 组合；独立收益见上方逐项核验",
+    "finding": "两次相对 H22+H23 的 P50 少 1.441 / 2.845 ms；区间均跨零且有尾延迟回退。",
+    "issues": ""
+  },
+  {
+    "id": "H25",
+    "title": "预热 UISettings 激活工厂",
+    "category": "parked",
+    "stage": "原生、功能、两轮直接测量完成",
+    "finding": "仅预热工厂，不转移 UISettings 对象 / COM 接口，保留原线程读值和事件注册；4 个原生测试通过。两轮 READY 方向相反，区间跨零，未采用。",
+    "issues": ""
+  },
+  {
+    "id": "H26",
+    "title": "恢复同步网络查询的回退对照",
+    "category": "control",
+    "stage": "功能及直接 / 原始基线测量完成",
+    "finding": "撤掉 H22 网络后台路径和 H25，保留 H23/H24。38 项原网络测试通过；本项是回退与控制实验，不是一个新独立优化。此运行组合后来成为 H30 的前置版本。",
+    "issues": "批次 01 在零样本时因原 CPU guard 超时失败，完整批次 02 单独重跑。"
+  },
+  {
+    "id": "H27",
+    "title": "浏览器延迟加载 DWrite，子进程沙箱前预载",
+    "category": "parked",
+    "stage": "原生 / 产品功能和两轮直接测量完成",
+    "finding": "使用 System32 安全加载与 Chromium 原有钩子，保留子进程沙箱前预载。两轮 READY 点估计 +9.52% / +0.38%，区间均跨零，首帧尾部方向不一致，停放；后续 H33 复用修复后的机制。",
+    "issues": "初次并发测试暴露真实 DLL 引用所有权错误并崩溃；修复为永久持有引用、每次给 delay helper 独立引用后测试通过。零样本 guard 失败另保留。"
+  },
+  {
+    "id": "H28",
+    "title": "后台预热系统 Shell32",
+    "category": "parked",
+    "stage": "原生 / 产品功能和直接测量完成",
+    "finding": "在原有映像预读后安全预载 Shell32，保持原线程 Shell API 调用；4 个原生探针通过。READY、P90、首帧点估计均回退，区间跨零，停放。",
+    "issues": "路径复制安全检查问题在候选修订中修复，相关前版本和修复记录保留。"
+  },
+  {
+    "id": "H29",
+    "title": "推迟首个 GPU 连接建立",
+    "category": "parked",
+    "stage": "生命周期 / 重启 / 产品功能和直接测量完成",
+    "finding": "保留原管道绑定、查询时同步完成、重连立即执行，不加功能开关。测量 READY P50 回退 3.44%，区间跨零，无稳定 P50 收益，停放。",
+    "issues": "GPU 检查先后暴露测试假设问题；控制版复现临时 collector 指标，修正 collector 退出等待和窗口重启生命周期后通过。失败记录保留。"
+  },
+  {
+    "id": "H30",
+    "title": "字体管理器按需构造",
+    "category": "retained",
+    "stage": "保留于最终 H31 组合；独立收益见上方逐项核验",
+    "finding": "相对 H26 的 P50 少 4.909 / 1.330 ms；P90/首帧点估计较好，但 READY 区间均跨零。",
+    "issues": ""
+  },
+  {
+    "id": "H31",
+    "title": "后台预热 CommonAppData 查询",
+    "category": "retained",
+    "stage": "保留于最终 H31 组合；独立收益见上方逐项核验",
+    "finding": "相对 H30 的 P50 少 0.976 ms；区间跨零，首帧 P90 回退 7.80%。不能把总 41.6% 归给本项。",
+    "issues": ""
+  },
+  {
+    "id": "H32",
+    "title": "真实 DirectWrite 工厂按需初始化",
+    "category": "parked",
+    "stage": "原生 7 项、产品功能及直接测量完成",
+    "finding": "浏览器选择性启用，保留侧载字体、默认管理器覆盖时机和真实 COM 工厂。直接 P50 区间跨零，未证明单独收益。",
+    "issues": ""
+  },
+  {
+    "id": "H33",
+    "title": "H32 工厂延迟 + H27 安全 DLL 延迟组合",
+    "category": "parked",
+    "stage": "原生 20 项、功能、测量与诊断完成",
+    "finding": "DWrite 在全部 10 个诊断样本中于 READY 后加载，但完整直接测量 P50 区间跨零，READY / 首帧 P90 回退，组合未采用。",
+    "issues": "直接批次 01 因 H31 基准 GPU stderr 整批排除；批次 02 从头完整重跑。"
+  },
+  {
+    "id": "H34",
+    "title": "后台预载主题和音频相关系统 DLL",
+    "category": "parked",
+    "stage": "原生 / 功能、多组控制与原始基线复验完成",
+    "finding": "System32 可选加载，不在工作线程执行主题设置或 COM 激活。相同重建 runtime 的 shim 对照看似有益，但同冻结 H31 runtime 对照收益不稳定；完整 H34 相对 H31 更慢，停放。",
+    "issues": "重建 runtime / 缓存字节也不同，不能将早期 shim 对照或总组合收益归给某个 DLL 提示。"
+  },
+  {
+    "id": "H35",
+    "title": "browser_init 缓存减少内层函数 eager 编译",
+    "category": "parked",
+    "stage": "构建、功能、缓存接受和两轮直接测量完成",
+    "finding": "减少反序列化缓存量，未改变 JS 源码、V8 标志或 runtime 消费回退。晚调用可能增加编译成本；两轮无稳定收益，恢复 eager 策略。",
+    "issues": ""
+  },
+  {
+    "id": "H36",
+    "title": "后台预热纯 C++ 快照元数据",
+    "category": "parked",
+    "stage": "真实 DLL 原生 6 组、功能和两轮直接测量完成",
+    "finding": "把全局分配改为 once-only getter，与早期初始化重叠，保留卸载析构、缺少私有入口回退；不在工作线程创建 V8 isolate 或 JS 对象。两轮无稳定收益，停放。",
+    "issues": ""
+  },
+  {
+    "id": "H37",
+    "title": "仅预热音频延迟依赖 devobj.dll",
+    "category": "parked",
+    "stage": "原生 7 项、产品功能及同 runtime 对照完成",
+    "finding": "在现有后台线程、原预读前加载可选 System32 DLL，原主线程 COM / 设备枚举不变。READY P50 仅约 +0.50%，区间跨零，P90 和首帧回退，停放。",
+    "issues": ""
+  },
+  {
+    "id": "H38",
+    "title": "应用 manifest 读取 / 解析与 Node 初始化重叠",
+    "category": "audit",
+    "stage": "源码和既有 trace 审计，未实现",
+    "finding": "需要拆分纯读取与原线程元数据副作用、保留 ASAR / ESM / v8Flags 时机。10 个诊断样本只有 1 个 package-load 采样命中，证据不足以支持新增同步；未改产品。这也不表示 IO 成本为零。",
+    "issues": ""
+  },
+  {
+    "id": "H39",
+    "title": "细化启动 JS / V8 CPU 诊断",
+    "category": "diagnostic",
+    "stage": "独立诊断构建和 5+10 采集完成",
+    "finding": "临时原生 CPU profiler 更精确定位私有 RegExp realm、fs.promises 和启动器编译；精确分析有 185 个采样，临时插桩按哈希撤回。属于定位工作，没有启动收益分数。",
+    "issues": "CLI 诊断 preflight 超时，首次精确诊断因 profile 路径过长失败；各自失败保留，修复后使用新的完整诊断，不进入计分。"
+  },
+  {
+    "id": "H40",
+    "title": "默认启动器加载路径审计",
+    "category": "audit",
+    "stage": "源码 / profiler 审计，未实现",
+    "finding": "默认 main.js 确在基准路径中；JSON 与 CJS 缓存身份、loader hooks、ESM 异步顺序不能随意改。采样稀疏，未获得可归因耗时，未改加载语义。",
+    "issues": ""
+  },
+  {
+    "id": "H41",
+    "title": "Windows file URL 转换避开私有 RegExp VM",
+    "category": "parked",
+    "stage": "原始 URL 测试、功能和直接测量完成",
+    "finding": "只用捕获的字符串内建函数替换斜杠，保留非原始值的原路径和安全语义。功能通过，但 READY / 首帧及 P90 都回退，P50 区间支持变慢，撤回。",
+    "issues": ""
+  },
+  {
+    "id": "H42",
+    "title": "ASAR 原生 binding 描述符批量复制",
+    "category": "audit",
+    "stage": "实际 binding 微基准，未改产品",
+    "finding": "实际两个 binding 共 58 个 own keys；预热后的旧复制对中位数 0.007241 ms，批量方案 0.011777 ms，局部更慢，不值得实现。非冷启动，也不是 APP READY 测量。",
+    "issues": ""
+  },
+  {
+    "id": "H43",
+    "title": "将私有 VM context 保存进 Node 快照",
+    "category": "audit",
+    "stage": "真实快照工具可行性验证失败",
+    "finding": "空控制成功；保留 VM context 时快照工具 abort，Environment::Serialize 要求只有一个 context。未修改产品，未添加不受支持的对象序列化。",
+    "issues": "VM case 退出码 134，生成输出为 0 字节；空控制退出码 0。没有可计分候选。"
+  },
+  {
+    "id": "H44",
+    "title": "fs 与 fs.promises 依赖提前进入快照",
+    "category": "parked",
+    "stage": "修订版构建、功能和直接测量完成",
+    "finding": "最终仅预热 runtime-independent 依赖，运行时 / worker options 仍在原路径求值，ASAR / original-fs / workers 通过。READY P50 仅 +0.14%，区间跨零，首帧回退，停放。",
+    "issues": "第一版默认快照构建在 experimental-stream-iter option 查询处失败，无计分产物；调整范围后另建修订版，不能隐藏第一次失败。"
+  },
+  {
+    "id": "H45",
+    "title": "精确默认启动器源码的内嵌 ESM 代码缓存",
+    "category": "parked",
+    "stage": "缓存 / loader 功能和完整直接测量完成",
+    "finding": "保留原 host options、loader hooks、link / evaluation 和拒绝回退。局部首次编译少约 0.325 ms，但整机 READY P50 回退 8.67%，区间跨零，未采用。",
+    "issues": "首个局部诊断变量与 CJS module 参数冲突；首个产品构建头文件重复声明；直接批次 01 为基准 GPU stderr 失败。修复 / 重跑均单独保存。"
+  },
+  {
+    "id": "H46",
+    "title": "H31 剩余 native CPU / 等待定位",
+    "category": "diagnostic",
+    "stage": "原样 H31 ETW 5+10 完整诊断完成",
+    "finding": "事件 / buffer 无丢失；发现 URL-only 优化会把 VM 加载移到 fs.realpathSync。10 轮 NLA 中位数 2.686 ms，DPAPI 0.2035 ms，仅为诊断窗口，不是可直接节省量；推动 H47。",
+    "issues": ""
+  },
+  {
+    "id": "H47",
+    "title": "URL 与 fs Windows 根路径同时避开 RegExp VM",
+    "category": "parked",
+    "stage": "15 组功能、原始测试及两轮直接测量完成",
+    "finding": "普通 / hostile 各 100286 个纯 helper 用例一致；真实 URL、realpath、junction / namespaced drive 和 ASAR / workers 通过。两轮 READY P50 -0.04% / -1.59%，区间跨零，首帧尾部回退，停放。",
+    "issues": "纯 helper 初版对末尾换行语义不一致，进入产品前已修复。两版相同文件 symlink 权限跳过保留。"
+  },
+  {
+    "id": "H48",
+    "title": "Electron bundle 内层函数 eager 缓存",
+    "category": "audit",
+    "stage": "源码审计，未实现",
+    "finding": "检查发现 SetEagerCompile 已启用且实际 compile overload 会使用该参数；属于已存在机制，没有新增修改或收益。",
+    "issues": ""
+  },
+  {
+    "id": "H49",
+    "title": "独立工厂 / 字体管理器初始化设计",
+    "category": "audit",
+    "stage": "设计审计，后续由 H51 纠正、H52 实现",
+    "finding": "最初误判为 H32/H33 的完全重复而停放；后续发现真正独立的 factory / manager once 仍不同，H51 纠正审计并推动 H52。本编号没有新构建或单独收益。",
+    "issues": "“与 H32/H33 完全重复”的早期结论已被 H51 覆盖；报告采用后续修正，不把过时判定当最终结论。"
+  },
+  {
+    "id": "H50",
+    "title": "五个 Node builtin 的补充 eager 缓存",
+    "category": "parked",
+    "stage": "构建、14 组功能和两轮直接测量完成",
+    "finding": "针对 fs/promises、fs/watchers、string_decoder、timers/promises、vm，只生成缓存，不执行模块体。5 个缓存均接受，但 READY / P90 / 首帧不支持选用，停放。",
+    "issues": ""
+  },
+  {
+    "id": "H51",
+    "title": "纠正字体初始化设计的重复判断",
+    "category": "audit",
+    "stage": "源码复核，推动 H52",
+    "finding": "H32/H33 的 getter 会调用 DefaultFontMgr()->countFamilies()；H49 明确要求独立 initializer，因此并非完全重复。该项是审计修正，不是新性能补丁。",
+    "issues": ""
+  },
+  {
+    "id": "H52",
+    "title": "独立 DirectWrite 工厂与字体管理器 once",
+    "category": "parked",
+    "stage": "原生 37 项、14 组功能和两轮测量完成",
+    "finding": "拆开真实工厂与 SkFontMgr 初始化，保留默认 / 侧载字体捕获和安全子进程预载。READY 点估计 +6.66% / +3.69%，区间均跨零，整体规则不支持晋升。",
+    "issues": ""
+  },
+  {
+    "id": "H53",
+    "title": "字体 + 元数据 + VM 避免 + builtin 缓存组合",
+    "category": "parked",
+    "stage": "原生 37 项 / 元数据 6 组、功能 18 组和测量完成",
+    "finding": "同时组合四个方向，不相加历史收益。READY P50 仅 +0.59%，P90 和首帧回退，未晋升；随后独立 trace 由 H54 分析。",
+    "issues": "功能 harness 缺少 checker 引用的失败已保留，只恢复未执行检查；先前通过的 8 个原 realpath 测试未重复覆盖。"
+  },
+  {
+    "id": "H54",
+    "title": "核验 H53 工厂 / 字体 / DWrite 的实际时序",
+    "category": "diagnostic",
+    "stage": "独立 ETW 5+10 诊断，零事件丢失",
+    "finding": "全部 10 轮的真实 factory、字体管理器和 DWrite 映像加载已在 READY 后。继续延后同一工作不能再减少这段 READY 时间；诊断插桩不计性能收益。",
+    "issues": ""
+  },
+  {
+    "id": "H55",
+    "title": "V8 快照 uint30 解码与 slot 复制简化",
+    "category": "parked",
+    "stage": "原生 14 项、功能 14 组和两轮直接测量完成",
+    "finding": "优化字节读取和源游标更新，保留 endian-safe 生成、原有逐 slot relaxed atomic stores、GC / 格式 / 检查。两轮 READY 无收益，P90 回退，停放；较短汇编不等于启动收益。",
+    "issues": "测试 include 和 death-test 配置曾失败，修复记录保留；最终 14 项原生测试通过。"
+  },
+  {
+    "id": "H56",
+    "title": "browser_init 缓存后台反序列化",
+    "category": "pending",
+    "stage": "构建、原生 33 项、功能 14 组与真实后台接入通过；性能未完成",
+    "finding": "以精确 source / 参数 / 标志绑定，在用户 JS 前 GC-safe 等待，保留拒绝回退。默认 V8 标志下证明实际后台成功。两次计分均因 H31 基准侧 GPU stderr 失败，整批排除；无有效收益数字，未晋升。",
+    "issues": "保留初期测试 API / Node 配置 / 启动整合修订；早期 profiler 标志改变缓存 hash 的诊断无效，默认标志复验才成立。两次性能批次分别停在 18/30 与 10/30 次成功启动，不用部分样本计分。"
+  }
+]

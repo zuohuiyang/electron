@@ -1,0 +1,54 @@
+--- a/electron/shell/app/electron_loader_win.cc
++++ b/electron/shell/app/electron_loader_win.cc
+@@ -3,7 +3,9 @@
+ // found in the LICENSE file.
+ 
+ #include <windows.h>  // windows.h must be included first
++#include <shlobj.h>
+ 
++#include <array>
+ #include <memory>
+ 
+ #include "base/base_paths.h"
+@@ -20,6 +22,33 @@
+ 
+ namespace {
+ 
++void WarmCommonAppDataAfterPreread() {
++  // Resolve the same folder used by the GPU cache setup on the existing
++  // background reader. Discard the hint's result; its original caller still
++  // resolves the path and performs all cache validation and access setup.
++  static const HMODULE system_shell32 = []() -> HMODULE {
++    std::array<wchar_t, MAX_PATH> path = {};
++    const UINT length = ::GetSystemDirectoryW(path.data(), path.size());
++    static constexpr auto kSuffix = std::to_array(L"\\shell32.dll");
++    if (length == 0 || length + kSuffix.size() > path.size())
++      return nullptr;
++    for (size_t i = 0; i < kSuffix.size(); ++i)
++      path[length + i] = kSuffix[i];
++    return ::LoadLibraryExW(path.data(), nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
++  }();
++  if (!system_shell32)
++    return;
++  using FolderPathFunction = HRESULT(WINAPI*)(HWND, int, HANDLE, DWORD, LPWSTR);
++  auto folder = reinterpret_cast<FolderPathFunction>(
++      ::GetProcAddress(system_shell32, "SHGetFolderPathW"));
++  if (!folder)
++    return;
++  std::array<wchar_t, MAX_PATH> common_data = {};
++  folder(nullptr, CSIDL_COMMON_APPDATA, nullptr, SHGFP_TYPE_CURRENT,
++         common_data.data());
++}
++
++
+ class RuntimePreReader : public base::PlatformThread::Delegate {
+  public:
+   RuntimePreReader(HMODULE runtime, SIZE_T size)
+@@ -30,6 +59,7 @@
+   void ThreadMain() override {
+     ::_WIN32_MEMORY_RANGE_ENTRY range = {runtime_, size_};
+     ::PrefetchVirtualMemory(::GetCurrentProcess(), 1, &range, 0);
++    WarmCommonAppDataAfterPreread();
+     delete this;
+   }
+ 

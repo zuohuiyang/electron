@@ -1,0 +1,20 @@
+--- a/electron/lib/common/init.ts
++++ b/electron/lib/common/init.ts
+@@ -1,5 +1,5 @@
+ import timers = require('timers');
+-import * as util from 'util';
++import util = require('util');
+ 
+ import type * as stream from 'stream';
+ 
+--- a/electron/lib/node/asar-fs-wrapper.ts
++++ b/electron/lib/node/asar-fs-wrapper.ts
+@@ -1,7 +1,7 @@
+ import { Buffer } from 'buffer';
+ import { Dirent, constants } from 'fs';
+ import * as path from 'path';
+-import * as util from 'util';
++import util = require('util');
+ 
+ import type * as Crypto from 'crypto';
+ import type * as os from 'os';

@@ -1,0 +1,136 @@
+--- a/ui/gfx/win/direct_write.cc
++++ b/ui/gfx/win/direct_write.cc
+@@ -14,12 +14,14 @@
+ #include <string_view>
+ 
+ #include "base/debug/alias.h"
++#include "base/functional/bind.h"
+ #include "base/notreached.h"
+ #include "base/strings/utf_string_conversions.h"
+ #include "base/trace_event/trace_event.h"
+ #include "skia/ext/font_utils.h"
+ #include "third_party/skia/include/core/SkFontMgr.h"
+ #include "third_party/skia/include/ports/SkTypeface_win.h"
++#include "ui/gfx/win/deferred_font_manager.h"
+ 
+ namespace gfx {
+ namespace win {
+@@ -28,6 +30,7 @@
+ 
+ // Pointer to the global IDWriteFactory interface.
+ IDWriteFactory* g_direct_write_factory = nullptr;
++bool g_defer_font_manager = false;
+ 
+ // Used in tests to allow a known font to masquerade as a locally installed
+ // font. Usually this is the Ahem.ttf font. Leaked at shutdown.
+@@ -130,14 +133,18 @@
+ 
+ void CreateDWriteFactory(IDWriteFactory** factory) {
+   Microsoft::WRL::ComPtr<IUnknown> factory_unknown;
+-  HRESULT hr =
+-      DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
+-                          &factory_unknown);
++  HRESULT hr = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED,
++                                   __uuidof(IDWriteFactory), &factory_unknown);
+   if (FAILED(hr)) {
+     base::debug::Alias(&hr);
+     NOTREACHED();
+   }
+   factory_unknown.CopyTo(factory);
++}
++
++void SetDeferredDirectWriteFontManagerEnabled(bool enabled) {
++  CHECK(!g_direct_write_factory);
++  g_defer_font_manager = enabled;
+ }
+ 
+ void InitializeDirectWrite() {
+@@ -163,9 +170,19 @@
+     DCHECK(!should_use_collection);
+   }
+ 
+-  sk_sp<SkFontMgr> direct_write_font_mgr = SkFontMgr_New_DirectWrite(
+-      factory.Get(), should_use_collection ? collection.Get() : nullptr);
+-  CHECK(!!direct_write_font_mgr);
++  auto create_manager = base::BindOnce(
++      [](Microsoft::WRL::ComPtr<IDWriteFactory> factory,
++         Microsoft::WRL::ComPtr<IDWriteFontCollection> collection,
++         bool use_collection) {
++        auto manager = SkFontMgr_New_DirectWrite(
++            factory.Get(), use_collection ? collection.Get() : nullptr);
++        CHECK(manager);
++        return manager;
++      },
++      factory, collection, should_use_collection);
++  sk_sp<SkFontMgr> direct_write_font_mgr =
++      g_defer_font_manager ? MakeDeferredFontManager(std::move(create_manager))
++                           : std::move(create_manager).Run();
+ 
+   // Override the default skia font manager. This must be called before any
+   // use of the skia font manager is done (e.g. before any call to
+@@ -177,8 +194,9 @@
+   // Some unittests may access this accessor without any previous call to
+   // |InitializeDirectWrite|. A call to |InitializeDirectWrite| after this
+   // function being called is still invalid.
+-  if (!g_direct_write_factory)
++  if (!g_direct_write_factory) {
+     InitializeDirectWrite();
++  }
+   return g_direct_write_factory;
+ }
+ 
+@@ -199,15 +217,17 @@
+ 
+   // Get the string length.
+   UINT32 length = 0;
+-  if (FAILED(names->GetStringLength(index, &length)))
+-    return std::nullopt;
++  if (FAILED(names->GetStringLength(index, &length))) {
++    return std::nullopt;
++  }
+ 
+   // The output buffer length needs to be one larger to receive the NUL
+   // character.
+   std::wstring buffer;
+   buffer.resize(length + 1);
+-  if (FAILED(names->GetString(index, &buffer[0], buffer.size())))
+-    return std::nullopt;
++  if (FAILED(names->GetString(index, &buffer[0], buffer.size()))) {
++    return std::nullopt;
++  }
+ 
+   // Shrink the string to fit the actual length.
+   buffer.resize(length);
+--- a/ui/gfx/win/direct_write.h
++++ b/ui/gfx/win/direct_write.h
+@@ -21,6 +21,10 @@
+ 
+ COMPONENT_EXPORT(GFX)
+ const std::vector<base::FilePath>* GetSideloadedFontsForTesting();
++
++// Call only before font initialization. Other embedders retain eager creation.
++COMPONENT_EXPORT(GFX)
++void SetDeferredDirectWriteFontManagerEnabled(bool enabled);
+ 
+ COMPONENT_EXPORT(GFX) void InitializeDirectWrite();
+ 
+--- a/electron/shell/app/electron_main_delegate.cc
++++ b/electron/shell/app/electron_main_delegate.cc
+@@ -69,6 +69,7 @@
+ 
+ #include "base/win/win_util.h"
+ #include "chrome/child/v8_crashpad_support_win.h"
++#include "ui/gfx/win/direct_write.h"
+ #endif
+ 
+ #if BUILDFLAG(IS_LINUX)
+@@ -355,6 +356,9 @@
+ #endif
+ 
+   if (IsBrowserProcess()) {
++#if BUILDFLAG(IS_WIN)
++    gfx::win::SetDeferredDirectWriteFontManagerEnabled(true);
++#endif
+     // Only append arguments for browser process.
+ 
+     // Allow file:// URIs to read other file:// URIs by default.

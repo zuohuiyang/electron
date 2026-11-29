@@ -1,0 +1,37 @@
+--- a/third_party/electron_node/tools/js2c.cc
++++ b/third_party/electron_node/tools/js2c.cc
+@@ -193,11 +193,7 @@
+ }  // anonymous namespace
+ 
+ void BuiltinLoader::LoadJavaScriptSource() {
+-  BuiltinSourceMap map = *source_.read();
+-  BuiltinSourceMap new_map = *global_source_map.read();
+-
+-  map.merge(new_map);
+-  source_ = ThreadsafeCopyOnWrite<BuiltinSourceMap>(map);
++  source_ = global_source_map;
+ }
+ 
+ void RegisterExternalReferencesForInternalizedBuiltinCode(
+@@ -236,11 +232,16 @@
+ }  // anonymous namespace
+ 
+ void BuiltinLoader::LoadEmbedderJavaScriptSource() {
+-  BuiltinSourceMap map = *source_.read();
+-  BuiltinSourceMap new_map = *global_source_map.read();
+-
+-  map.merge(new_map);
+-  source_ = ThreadsafeCopyOnWrite<BuiltinSourceMap>(map);
++  // Both generated source tables are immutable. Merge them once, preserving
++  // Node's entries on duplicate ids, then let each loader share the result.
++  // Later per-loader additions still detach through ThreadsafeCopyOnWrite.
++  static const ThreadsafeCopyOnWrite<BuiltinSourceMap> shared_source = [this] {
++    BuiltinSourceMap map = *source_.read();
++    auto embedder_sources = global_source_map.read();
++    map.insert(embedder_sources->begin(), embedder_sources->end());
++    return ThreadsafeCopyOnWrite<BuiltinSourceMap>(std::move(map));
++  }();
++  source_ = shared_source;
+ }
+ 
+ void EmbedderRegisterExternalReferencesForInternalizedBuiltinCode(

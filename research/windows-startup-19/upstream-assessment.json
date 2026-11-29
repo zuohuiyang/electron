@@ -1,0 +1,305 @@
+{
+  "assessedDate": "2026-10-06",
+  "basis": "对当前单项补丁、源码归属、已有实测和官方贡献流程的工程判断。等级表示完成所列补齐工作后被接受的相对可能性，不是统计概率、维护者承诺或当前补丁已可直接合入。没有逐项在最新上游 HEAD 重放，也未穷尽相关 issue/PR。",
+  "repositories": {
+    "electron": {
+      "name": "Electron",
+      "slug": "electron/electron",
+      "url": "https://github.com/electron/electron",
+      "guide": "https://www.electronjs.org/docs/latest/development/pull-requests"
+    },
+    "chromium": {
+      "name": "Chromium",
+      "slug": "chromium/src",
+      "url": "https://chromium.googlesource.com/chromium/src/",
+      "guide": "https://chromium.googlesource.com/chromium/src/+/main/docs/contributing.md"
+    },
+    "node": {
+      "name": "Node.js",
+      "slug": "nodejs/node",
+      "url": "https://github.com/nodejs/node",
+      "guide": "https://github.com/nodejs/node/blob/main/CONTRIBUTING.md"
+    },
+    "libuv": {
+      "name": "libuv",
+      "slug": "libuv/libuv",
+      "url": "https://github.com/libuv/libuv",
+      "guide": "https://github.com/libuv/libuv/blob/v1.x/CONTRIBUTING.md"
+    },
+    "ada": {
+      "name": "Ada",
+      "slug": "ada-url/ada",
+      "url": "https://github.com/ada-url/ada",
+      "guide": "https://github.com/ada-url/ada"
+    },
+    "idna": {
+      "name": "Ada IDNA（归属待确认）",
+      "slug": "ada-url/idna",
+      "url": "https://github.com/ada-url/idna",
+      "guide": "https://github.com/ada-url/idna"
+    }
+  },
+  "levels": {
+    "high": {
+      "label": "较高",
+      "rank": 3,
+      "description": "改动局部、理由清楚，预计主要需要补测试和复验。"
+    },
+    "medium": {
+      "label": "中等",
+      "rank": 2,
+      "description": "有可提交的技术理由，但需补性能证据、兼容性验证或讨论接口。"
+    },
+    "low": {
+      "label": "较低",
+      "rank": 1,
+      "description": "存在前置结构、语义或维护成本障碍，建议先讨论方案。"
+    }
+  },
+  "designs": [
+    {
+      "id": "H1",
+      "repos": [
+        "electron"
+      ],
+      "level": "high",
+      "route": "直接提交 electron/electron 的 default_app/main.ts。影响默认启动器，不等于所有打包应用都获得同样收益。",
+      "reason": "改动集中，保留 Electron API 的按需 getter；单项 READY P50 本批区间支持更快，能给出具体的提前加载模块证据。",
+      "obstacle": "上游可能要求解释为何使用 createRequire，以及 CLI、REPL 和错误提示的初始化顺序是否保持。",
+      "next": "补默认启动器的 CLI / REPL / 加载失败回归测试；在上游支持平台复验，并独立重复启动对照。",
+      "references": [
+        "https://raw.githubusercontent.com/electron/electron/main/default_app/main.ts"
+      ]
+    },
+    {
+      "id": "H2",
+      "repos": [
+        "chromium"
+      ],
+      "level": "high",
+      "route": "提交 Chromium net/base/network_interfaces_win.cc；Electron 可等待 Chromium 升级，或带上游 CL 的临时补丁。",
+      "reason": "只停止收集调用方不用的字段，仍同步查询单播地址、接口和连接类型；原生查询探针支持减少工作。",
+      "obstacle": "整机 READY P50 收益仍不确定；需要证明各种适配器、VPN 和系统版本的输出与重试行为一致。",
+      "next": "补 GetAdaptersAddresses flags / buffer 重试测试，核对 DNS 元数据确实未被消费；给出网络拓扑矩阵及原生 API 对照。",
+      "references": []
+    },
+    {
+      "id": "H3",
+      "repos": [
+        "chromium"
+      ],
+      "level": "medium",
+      "route": "提交 Chromium ui/native_theme/native_theme_win.cc 的字幕事件订阅优化。",
+      "reason": "有注册耗时探针，agile 回调仍投递回注册序列；无 task runner 时保留原 apartment 约束。",
+      "obstacle": "改变 COM 封送方式，必须证明跨 apartment 回调及退出生命周期安全；单项整机收益未确认。",
+      "next": "补 STA / MTA、跨线程事件、无 task runner 和订阅注销测试，并用真实 Windows 字幕设置复验。",
+      "references": []
+    },
+    {
+      "id": "H4",
+      "repos": [
+        "libuv"
+      ],
+      "level": "medium",
+      "route": "先提交 libuv/libuv 的 src/win/util.c，再通过 Node.js / Electron 更新依赖。",
+      "reason": "时间读取只需 QPC 状态，拆开时钟与完整 libuv 初始化有通用用途，uv_once 保留一次初始化保护。",
+      "obstacle": "成本主要后移，单项整机收益未确认；需排除其他 Windows 内部路径隐含依赖完整初始化的问题。",
+      "next": "用独立 libuv 测试覆盖首次 uv_hrtime / uv_clock_gettime、多线程竞争和 loop 初始化顺序；报告首次调用与全流程成本。",
+      "references": [
+        "https://raw.githubusercontent.com/libuv/libuv/v1.x/src/win/util.c"
+      ]
+    },
+    {
+      "id": "H5",
+      "repos": [
+        "libuv"
+      ],
+      "level": "medium",
+      "route": "先提交 libuv/libuv 的 Windows TCP / Winsock 实现，再由 Node.js / Electron 同步。",
+      "reason": "IPv4 / IPv6 的 non-IFS LSP 探测可按首次 TCP 使用分别执行，保留保守失败回退与一次初始化。",
+      "obstacle": "历史探针中 loop＋首次 TCP 合计只少约 0.124 ms；启动省下的成本会落在首个 socket，需审视旧 LSP 和并发兼容。",
+      "next": "覆盖 IPv4 / IPv6、探测失败、取消 I/O、并发首次使用及 LSP 场景；单列首次 TCP 延迟，先讨论初始化时机是否可接受。",
+      "references": []
+    },
+    {
+      "id": "H6",
+      "repos": [
+        "chromium"
+      ],
+      "level": "medium",
+      "route": "提交 Chromium ui/display/win/uwp_text_scale_factor.*。",
+      "reason": "有事件注册探针；同线程同步通知、跨线程投递和弱生命周期保护都有明确实现。",
+      "obstacle": "COM 回调线程、弱引用与销毁顺序需要细审；READY P50 未确认，P90 和首帧有负向点估计。",
+      "next": "补真实文字缩放事件、同线程同步性、跨 apartment 投递、销毁后迟到事件与无 task runner 回归。",
+      "references": []
+    },
+    {
+      "id": "H7",
+      "repos": [
+        "electron"
+      ],
+      "level": "medium",
+      "route": "优先提交 Electron 的 patches/node，调整 embedder JS 源码表补丁；不是仅因文件在 Node 目录就提交 nodejs/node。",
+      "reason": "只读表共享和写时复制的理由清楚，已有 411 个源码指纹及并发隔离检查。LoadEmbedderJavaScriptSource 来自 Electron 补丁。",
+      "obstacle": "首次 loader 的源码集合能否代表所有 loader、重复加载和后续动态添加都要证明；Node 上游已使用 source_ = global_source_map，不能重复提这一半。",
+      "next": "在 Electron 补丁生成路径加入多 realm / worker、重复初始化、冲突 ID 与动态添加的上游测试；只有新增通用 Node 问题才另拆 Node PR。",
+      "references": [
+        "https://raw.githubusercontent.com/nodejs/node/main/tools/js2c.cc",
+        "https://www.electronjs.org/docs/latest/development/patches"
+      ]
+    },
+    {
+      "id": "H8",
+      "repos": [
+        "electron"
+      ],
+      "level": "high",
+      "route": "直接提交 electron/electron 的 lib/common/init.ts 和 lib/node/asar-fs-wrapper.ts。",
+      "reason": "两个局部 CJS 导入调整，避免 util 命名空间枚举；不新增私有 loader hook，行为风险相对小。",
+      "obstacle": "单项 READY P50 区间跨零，上游可能只接受可证明的模块加载简化，而不会接受已确认启动加速的表述。",
+      "next": "补编译后模块加载清单对照，验证 promisify.custom、ASAR 包装及 sandbox / worker 行为，复跑跨平台相关测试。",
+      "references": []
+    },
+    {
+      "id": "H9",
+      "repos": [
+        "node"
+      ],
+      "level": "high",
+      "route": "直接提交 nodejs/node 的 lib/internal/fs/promises.js；Electron 随 Node 更新受益。",
+      "reason": "两个 helper 的 require 移到真实消费者，范围小且对 Node 本身有意义；READY P50 本批支持更快，但区间接近零。",
+      "obstacle": "递归 watch 的非 Windows / macOS 路径未由这次 Windows 启动测试覆盖；首次 readLines 和 watcher 的错误 / 加载时机需验证。",
+      "next": "补 Node 的 readLines、递归 watch、abort、错误与权限测试，并测首次 API 和 Node 启动；不能把 Electron 的 2.33% 当作 Node 收益。",
+      "references": [
+        "https://raw.githubusercontent.com/nodejs/node/main/lib/internal/fs/promises.js"
+      ]
+    },
+    {
+      "id": "H10",
+      "repos": [
+        "electron"
+      ],
+      "level": "low",
+      "route": "Electron 的 lib/node/init.ts / ASAR 包装；如需稳定 loader 接口，应先另向 Node 讨论，当前实现不适合作为 Node 优化直接提交。",
+      "reason": "能避免未使用 child_process 时的提前加载，并尝试覆盖 CJS、ESM 和 getBuiltinModule 的首次使用。",
+      "obstacle": "直接替换私有 BuiltinModule.compileForInternalLoader，依赖 Node 内部实现；ASAR、fork、递归加载和多 realm 的维护风险高，单项收益也未确认。",
+      "next": "先讨论稳定 hook 或更局部的实现；补全部公开入口、递归加载、fuse、worker、ASAR exec / fork 以及其他平台行为测试。",
+      "references": []
+    },
+    {
+      "id": "H11",
+      "repos": [
+        "electron"
+      ],
+      "level": "high",
+      "route": "直接提交 electron/electron 的 default_app/main.ts；与 H1 相邻但提交和证据可分开。",
+      "reason": "fs 通过 CJS 获取，dialog 只在报错函数中取用，改动局部且可用加载清单解释。",
+      "obstacle": "单项 READY P50 未确认；在保留 ESM Electron 命名空间的单项版本里，不能保证 dialog 模块本身也推迟初始化。",
+      "next": "补默认启动器错误弹窗、CLI / REPL、existsSync 行为和模块清单测试；与 H1 合用时另测交互，不相加单项收益。",
+      "references": [
+        "https://raw.githubusercontent.com/electron/electron/main/default_app/main.ts"
+      ]
+    },
+    {
+      "id": "H12",
+      "repos": [
+        "electron"
+      ],
+      "level": "medium",
+      "route": "提交 Electron 的 session.fetch、protocol stream 转换和 Windows stdin；建议按三个 API 场景拆成较小 PR。",
+      "reason": "真实消费者处同步初始化，保留 API 注册，模块清单能说明减少提前加载。",
+      "obstacle": "横跨三个子系统；涉及首次 fetch、stream 类型 / 错误及 stdin 对象身份，单项整机收益未确认。",
+      "next": "将已有严格检查转为仓库测试，覆盖上传 / 响应 / abort、protocol.handle 与 stdin EOF / 身份；分别记录首次 API 成本。",
+      "references": []
+    },
+    {
+      "id": "H13",
+      "repos": [
+        "chromium"
+      ],
+      "level": "low",
+      "route": "提交 Chromium 的 ui/base/ime 和 content 手写输入路径；可讨论 embedder opt-in，但不是只向 Electron 改 TS 就能合入。",
+      "reason": "单项 READY P50 节省约 17.25 ms，本批证据最强，输入框架的 COM 激活确实后移。",
+      "obstacle": "改动影响输入法初始化时机；中文 IME、辅助功能、手写、COM apartment、重入和失败重试语义都敏感。成本移到首个输入消费者，启动收益不能代替首次交互验证。",
+      "next": "先与 Chromium IME / Windows OWNERS 讨论；补真实 IME / accessibility / handwriting、首次焦点、失败恢复与首个输入延迟，多机独立复验。",
+      "references": []
+    },
+    {
+      "id": "H16",
+      "repos": [
+        "electron"
+      ],
+      "level": "medium",
+      "route": "提交 Electron 的 webContents.loadFile、guest-view-manager 与 system picker 绑定；可按消费者拆分。",
+      "reason": "IPC 注册仍在启动时完成，仅推迟消费者所需的 url 或原生 helper，设计较局部。",
+      "obstacle": "单项 READY P50 未确认且本批点估计变慢；guest 与系统选择器涉及安全边界和平台差异。",
+      "next": "补 loadFile query / hash、guest preload / attach / teardown、安全选项和系统 picker 可用性 / 回调顺序测试；复验首次消费者耗时。",
+      "references": []
+    },
+    {
+      "id": "H17",
+      "repos": [
+        "electron"
+      ],
+      "level": "medium",
+      "route": "提交 Electron shell/app/electron_main_win.cc；借鉴 Chromium 现有解析路线，保留 System32 限定和原 API 回退。",
+      "reason": "入口改动小，argv 仍由 Windows 解析，可解释主动加载 shell32 的成本来源。",
+      "obstacle": "API set 可用性与各 Windows 版本行为需复核；单项 READY P50 未确认，并且 P90 / 首帧存在负向点估计。",
+      "next": "补空参数、引号 / 反斜杠、Unicode、长命令行、API set 缺失和失败回退；用支持的 Windows 矩阵确认是否实质减少 DLL 加载。",
+      "references": []
+    },
+    {
+      "id": "H23",
+      "repos": [
+        "ada",
+        "idna"
+      ],
+      "level": "medium",
+      "route": "先找 Ada / IDNA 维护者确认 src/raw_inflate.hpp 的原始归属；源码合入后重生成 Ada 单文件，再由 Node / Electron更新依赖。IDNA 为待确认路线。",
+      "reason": "固定 Huffman 表常量初始化有清楚的机制收益，动态 DEFLATE 路径保留；已有表内容、IDNA、解压和并发校验。",
+      "obstacle": "当前补丁改的是 Node vendored 的生成文件 ada.cpp；不能直接把它当原生上游补丁。还需确认上游版本有同一压缩表实现、编译成本和文件体积；整机收益未确认。",
+      "next": "定位生成链和原始 inflater 源码，确认重复 / 已合入状态；补 fixed / dynamic DEFLATE、畸形输入、IDNA、并发和 GCC / Clang / MSVC 测试，报告 CRT 初始化器变化。",
+      "references": [
+        "https://github.com/ada-url/ada",
+        "https://github.com/ada-url/idna"
+      ]
+    },
+    {
+      "id": "H24",
+      "repos": [
+        "electron"
+      ],
+      "level": "low",
+      "route": "提交 Electron Windows loader 的后续 PR；前提是 fork 中的 runtime DLL / 后台预读结构先被接受，不能孤立贴到不存在的文件。",
+      "reason": "只调整预读顺序，覆盖同样图像范围并保留失败回退，有结构上的可解释性。",
+      "obstacle": "依赖前置 loader，收益可能随 PE 布局、SSD / HDD 和冷热状态变化；本次 READY P50 未确认，即便 P90 点估计改善，也不足证明普遍收益。",
+      "next": "先确认前置 PR 路线；补异常 PE / 节范围 / 失败回退，并对多种磁盘、冷热启动与内存压力独立复验。",
+      "references": []
+    },
+    {
+      "id": "H30",
+      "repos": [
+        "chromium",
+        "electron"
+      ],
+      "level": "low",
+      "route": "拆分提交：Chromium ui/gfx 提供通用延迟字体管理器与测试；Electron shell/app 负责 opt-in。跨仓库项筛选会在两边出现。",
+      "reason": "保留 DirectWrite factory，延迟 SkFontMgr 构造，有明确消费者边界；默认其他 embedder 不启用。",
+      "obstacle": "新增代理层和跨仓库接口，首次字体访问、线程安全、枚举 / fallback / sideload fonts 都可能受影响；单项启动未确认，首帧也有负向点估计。",
+      "next": "与 gfx / fonts OWNERS 讨论代理是否值得；补全部转发接口、并发、字体枚举、fallback、sideload 与首次文本绘制延迟，完成跨仓库配套。",
+      "references": []
+    },
+    {
+      "id": "H31",
+      "repos": [
+        "electron"
+      ],
+      "level": "low",
+      "route": "Electron Windows loader 的后续 PR；依赖 fork 的后台预读线程，前置结构未合入时优先留在 fork。",
+      "reason": "提示结果可丢弃，原调用方仍做路径解析及 ACL 验证，未替代授权逻辑。",
+      "obstacle": "主动后台加载 shell32 / 查询路径，可能给不用 GPU 缓存的应用增加工作；受线程竞争和环境影响，单项 READY P50 未确认。",
+      "next": "先确认前置 loader 路线；记录是否真正预热到原调用，多机复验，覆盖不用 GPU 缓存、退出中并发、资源开销与尾延迟；没有稳定证据不建议优先提交。",
+      "references": []
+    }
+  ]
+}

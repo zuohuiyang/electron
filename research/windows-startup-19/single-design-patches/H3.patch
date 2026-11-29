@@ -1,0 +1,60 @@
+--- a/ui/native_theme/native_theme_win.cc
++++ b/ui/native_theme/native_theme_win.cc
+@@ -11,6 +11,7 @@
+ #include <uxtheme.h>
+ #include <vsstyle.h>
+ #include <wrl/event.h>
++#include <wrl/implements.h>
+ 
+ #include <array>
+ #include <cmath>
+@@ -1140,23 +1141,32 @@
+   if (base::SequencedTaskRunner::HasCurrentDefault()) {
+     task_runner = base::SequencedTaskRunner::GetCurrentDefault();
+   }
+-  hr = caption_statics2_->add_PropertiesChanged(
+-      Microsoft::WRL::Callback<ABI::Windows::Foundation::IEventHandler<
+-          IInspectable*>>([task_runner](IInspectable*,
+-                                        IInspectable*) -> HRESULT {
+-        // The event may be delivered on an arbitrary thread; bounce the
+-        // notification back to the sequence that registered the listener.
+-        if (task_runner) {
+-          task_runner->PostTask(
+-              FROM_HERE, base::BindOnce([] {
+-                NativeTheme::GetInstanceForWeb()->NotifyOnCaptionStyleUpdated();
+-              }));
+-        } else {
+-          NativeTheme::GetInstanceForWeb()->NotifyOnCaptionStyleUpdated();
+-        }
+-        return S_OK;
+-      }).Get(),
+-      &token);
++  auto on_properties_changed = [task_runner](IInspectable*,
++                                             IInspectable*) -> HRESULT {
++    // The event may be delivered on an arbitrary thread; bounce the
++    // notification back to the sequence that registered the listener.
++    if (task_runner) {
++      task_runner->PostTask(
++          FROM_HERE, base::BindOnce([] {
++            NativeTheme::GetInstanceForWeb()->NotifyOnCaptionStyleUpdated();
++          }));
++    } else {
++      NativeTheme::GetInstanceForWeb()->NotifyOnCaptionStyleUpdated();
++    }
++    return S_OK;
++  };
++  using Handler = ABI::Windows::Foundation::IEventHandler<IInspectable*>;
++  using AgileHandler = Microsoft::WRL::Implements<
++      Microsoft::WRL::RuntimeClassFlags<Microsoft::WRL::ClassicCom>, Handler,
++      Microsoft::WRL::FtmBase>;
++  // Posting to the registering sequence makes this callback safe to invoke
++  // from any COM apartment. Avoid creating a standard marshaling proxy for it.
++  // Without a task runner, retain the callback's original apartment affinity.
++  auto handler =
++      task_runner
++          ? Microsoft::WRL::Callback<AgileHandler>(on_properties_changed)
++          : Microsoft::WRL::Callback<Handler>(on_properties_changed);
++  hr = caption_statics2_->add_PropertiesChanged(handler.Get(), &token);
+   if (FAILED(hr)) {
+     caption_statics2_.Reset();
+     return;

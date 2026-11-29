@@ -1,0 +1,81 @@
+--- a/electron/lib/browser/api/session.ts
++++ b/electron/lib/browser/api/session.ts
+@@ -1,4 +1,3 @@
+-import { fetchWithSession } from '@electron/internal/browser/api/net-fetch';
+ import * as deprecate from '@electron/internal/common/deprecate';
+ 
+ import { net, type UtilityProcess } from 'electron/main';
+@@ -39,6 +38,9 @@
+ };
+ 
+ Session.prototype.fetch = function (input: RequestInfo, init?: RequestInit) {
++  // Creating a Session does not require the JS fetch and stream adapters.
++  const { fetchWithSession } =
++    require('@electron/internal/browser/api/net-fetch') as typeof import('@electron/internal/browser/api/net-fetch');
+   return fetchWithSession(input, init, this, net.request);
+ };
+ 
+--- a/electron/lib/browser/api/protocol.ts
++++ b/electron/lib/browser/api/protocol.ts
+@@ -1,7 +1,6 @@
+ import { ProtocolRequest, session } from 'electron/main';
+ 
+ import { createReadStream } from 'fs';
+-import { Readable } from 'stream';
+ 
+ import type { ReadableStream as ReadableStreamType, ReadableStreamDefaultReader } from 'stream/web';
+ 
+@@ -9,6 +8,8 @@
+ // keeps that off the startup path of apps that never call protocol.handle().
+ type ReadableStream<R = any> = ReadableStreamType<R>;
+ const webStreams = () => require('stream/web') as typeof import('stream/web');
++// Protocol registration itself does not need Node's stream implementation.
++const nodeStreams = () => require('stream') as typeof import('stream');
+ 
+ // Global protocol APIs.
+ const { registerSchemesAsPrivileged, getStandardSchemes, Protocol } =
+@@ -47,7 +48,7 @@
+   length?: number;
+ }): ReadableStream<Uint8Array> {
+   // Node's Readable.toWeb produces a WHATWG ReadableStream whose chunks are Uint8Array.
+-  return Readable.toWeb(
++  return nodeStreams().Readable.toWeb(
+     createReadStream(filePath, {
+       start: offset,
+       end: length >= 0 ? offset + length : undefined
+@@ -188,7 +189,10 @@
+         if (relay) {
+           cb({ ...relay, ...head });
+         } else {
+-          cb({ data: res.body ? Readable.fromWeb(res.body as ReadableStream<ArrayBufferView>) : null, ...head });
++          cb({
++            data: res.body ? nodeStreams().Readable.fromWeb(res.body as ReadableStream<ArrayBufferView>) : null,
++            ...head
++          });
+         }
+       }
+     } catch (e) {
+--- a/electron/lib/common/init.ts
++++ b/electron/lib/common/init.ts
+@@ -61,14 +61,17 @@
+ }
+ 
+ if (process.platform === 'win32') {
+-  // Always returns EOF for stdin stream.
+-  const { Readable } = require('stream') as typeof stream;
+-  const stdin = new Readable();
+-  stdin.push(null);
++  // Always return the same EOF stream, creating it only when stdin is read.
++  let stdin: stream.Readable;
+   Object.defineProperty(process, 'stdin', {
+     configurable: false,
+     enumerable: true,
+     get() {
++      if (!stdin) {
++        const { Readable } = require('stream') as typeof stream;
++        stdin = new Readable();
++        stdin.push(null);
++      }
+       return stdin;
+     }
+   });

@@ -1,0 +1,82 @@
+--- a/electron/lib/browser/api/session.ts
++++ b/electron/lib/browser/api/session.ts
+@@ -4,7 +4,6 @@
+ import { net, type UtilityProcess } from 'electron/main';
+ 
+ const { fromPartition, fromPath, Session } = process._linkedBinding('electron_browser_session');
+-const { isDisplayMediaSystemPickerAvailable } = process._linkedBinding('electron_browser_desktop_capturer');
+ 
+ // Fake video window that activates the native system picker
+ // This is used to get around the need for a screen/window
+@@ -46,7 +45,8 @@
+   if (!handler) return this._setDisplayMediaRequestHandler(handler, opts);
+ 
+   this._setDisplayMediaRequestHandler(async (req, callback) => {
+-    if (opts && opts.useSystemPicker && isDisplayMediaSystemPickerAvailable()) {
++    if (opts && opts.useSystemPicker &&
++        process._linkedBinding('electron_browser_desktop_capturer').isDisplayMediaSystemPickerAvailable()) {
+       return callback({ video: systemPickerVideoSource });
+     }
+ 
+--- a/electron/lib/browser/api/web-contents.ts
++++ b/electron/lib/browser/api/web-contents.ts
+@@ -11,7 +11,6 @@
+ import type { BrowserWindowConstructorOptions, MessageBoxOptions, NavigationEntry } from 'electron/main';
+ 
+ import * as path from 'path';
+-import * as url from 'url';
+ // session is not used here, the purpose of the import is to make sure session
+ // is initialized before the webContents module.
+ import '@electron/internal/browser/api/session';
+@@ -80,6 +79,7 @@
+     throw new TypeError('Must pass filePath as a string');
+   }
+   const { query, search, hash } = options;
++  const url = require('url') as typeof import('url');
+ 
+   return this.loadURL(
+     url.format({
+--- a/electron/lib/browser/guest-view-manager.ts
++++ b/electron/lib/browser/guest-view-manager.ts
+@@ -21,8 +21,12 @@
+   guest: Electron.WebContents;
+ }
+ 
+-const webViewManager = process._linkedBinding('electron_browser_web_view_manager');
+-const netBinding = process._linkedBinding('electron_common_net');
++// IPC handlers must be registered during startup, but their native helpers
++// are only needed when a guest or its preload is actually used.
++let webViewManager: NodeJS.WebViewManagerBinding | undefined;
++function getWebViewManager(): NodeJS.WebViewManagerBinding {
++  return webViewManager ??= process._linkedBinding('electron_browser_web_view_manager');
++}
+ 
+ const supportedWebViewEvents = Object.keys(webViewEvents);
+ 
+@@ -49,7 +53,7 @@
+   };
+ 
+   if (params.preload) {
+-    webPreferences.preload = netBinding.fileURLToFilePath(params.preload);
++    webPreferences.preload = process._linkedBinding('electron_common_net').fileURLToFilePath(params.preload);
+   }
+ 
+   // Security options that guest will always inherit from embedder
+@@ -201,7 +205,7 @@
+ 
+   watchEmbedder(embedder);
+ 
+-  webViewManager.addGuest(guestInstanceId, embedder, guest, webPreferences);
++  getWebViewManager().addGuest(guestInstanceId, embedder, guest, webPreferences);
+   guest.attachToIframe(embedder, embedderFrameToken);
+ 
+   return guestInstanceId;
+@@ -217,7 +221,7 @@
+     return;
+   }
+ 
+-  webViewManager.removeGuest(embedder, guestInstanceId);
++  getWebViewManager().removeGuest(embedder, guestInstanceId);
+   guestInstances.delete(guestInstanceId);
+ 
+   const key = `${embedder.id}-${guestInstance.elementInstanceId}`;

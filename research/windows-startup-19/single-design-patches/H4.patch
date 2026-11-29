@@ -1,0 +1,60 @@
+--- a/third_party/electron_node/deps/uv/src/win/util.c
++++ b/third_party/electron_node/deps/uv/src/win/util.c
+@@ -72,16 +72,14 @@
+ 
+ /* Frequency of the high-resolution clock. */
+ static uint64_t hrtime_frequency_ = 0;
+-
+-
+-/*
+- * One-time initialization code for functionality defined in util.c.
++static uv_once_t hrtime_init_guard_ = UV_ONCE_INIT;
++
++
++/* Clock reads can occur in DLL initializers, before other libuv subsystems
++ * are needed. Do not initialize Winsock just to obtain a timestamp.
+  */
+-void uv__util_init(void) {
++static void uv__hrtime_init(void) {
+   LARGE_INTEGER perf_frequency;
+-
+-  /* Initialize process title access mutex. */
+-  InitializeCriticalSection(&process_title_lock);
+ 
+   /* Retrieve high-resolution timer frequency
+    * and precompute its reciprocal.
+@@ -91,6 +89,16 @@
+   } else {
+     uv_fatal_error(GetLastError(), "QueryPerformanceFrequency");
+   }
++}
++
++
++/*
++ * One-time initialization code for functionality defined in util.c.
++ */
++void uv__util_init(void) {
++  /* Initialize process title access mutex. */
++  InitializeCriticalSection(&process_title_lock);
++  uv_once(&hrtime_init_guard_, uv__hrtime_init);
+ }
+ 
+ 
+@@ -434,7 +442,7 @@
+ 
+   switch (clock_id) {
+     case UV_CLOCK_MONOTONIC:
+-      uv__once_init();
++      uv_once(&hrtime_init_guard_, uv__hrtime_init);
+       t = uv__hrtime(UV__NANOSEC);
+       ts->tv_sec = t / 1000000000;
+       ts->tv_nsec = t % 1000000000;
+@@ -456,7 +464,7 @@
+ 
+ 
+ uint64_t uv_hrtime(void) {
+-  uv__once_init();
++  uv_once(&hrtime_init_guard_, uv__hrtime_init);
+   return uv__hrtime(UV__NANOSEC);
+ }
+ 

@@ -1,0 +1,34 @@
+--- a/third_party/electron_node/lib/internal/fs/promises.js
++++ b/third_party/electron_node/lib/internal/fs/promises.js
+@@ -110,7 +110,6 @@
+ const EventEmitter = require('events');
+ const { StringDecoder } = require('string_decoder');
+ const { kFSWatchStart, watch } = require('internal/fs/watchers');
+-const nonNativeWatcher = require('internal/fs/recursive_watch');
+ const { isIterable } = require('internal/streams/utils');
+ const assert = require('internal/assert');
+ 
+@@ -129,7 +128,6 @@
+ const kCloseSync = Symbol('kCloseSync');
+ 
+ const { kUsePromises } = binding;
+-const { Interface } = require('internal/readline/interface');
+ const {
+   kDeserialize, kTransfer, kTransferList, markTransferMode,
+ } = require('internal/worker/js_transferable');
+@@ -242,6 +240,7 @@
+   }
+ 
+   readLines(options = undefined) {
++    const { Interface } = require('internal/readline/interface');
+     return new Interface({
+       input: this.createReadStream(options),
+       crlfDelay: Infinity,
+@@ -2007,6 +2006,7 @@
+     // As of November 2022, libuv does not support recursive file watch on all platforms,
+     // e.g. Linux due to the limitations of inotify.
+     if (options.recursive && !isMacOS && !isWindows) {
++      const nonNativeWatcher = require('internal/fs/recursive_watch');
+       const watcher = new nonNativeWatcher.FSWatcher(options);
+       watcher[kFSWatchStart](filename);
+       yield* watcher;
