@@ -1,12 +1,13 @@
-import * as fs from 'node:fs';
 import { Module } from 'node:module';
 import * as path from 'node:path';
 import * as url from 'node:url';
 
-// Keep Electron's API getters lazy. An ESM namespace import evaluates every
-// export, initializing APIs that the application may never use.
-const electron = Module.createRequire(import.meta.url)('electron/main') as typeof import('electron/main');
-const { app, dialog } = electron;
+// Keep optional fs exports and Electron's API getters lazy. An ESM namespace
+// import evaluates every export, including APIs this launcher never uses.
+const require = Module.createRequire(import.meta.url);
+const fs = require('node:fs') as typeof import('node:fs');
+const electron = require('electron/main') as typeof import('electron/main');
+const { app } = electron;
 
 type DefaultAppOptions = {
   file: null | string;
@@ -158,7 +159,7 @@ async function loadApplicationPackage(packagePath: string) {
 
 function showErrorMessage(message: string) {
   app.focus();
-  dialog.showErrorBox('Error launching app', message);
+  electron.dialog.showErrorBox('Error launching app', message);
   process.exit(1);
 }
 
