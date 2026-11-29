@@ -1,0 +1,126 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: zuohuiyang <zuohuiyang@foxmail.com>
+Date: Sun, 29 Nov 2026 12:00:00 +0800
+Subject: perf: initialize Windows TSF before its first consumer
+
+H13 from the retained Windows SSD startup experiment.
+Keep this Electron dependency patch as an experimental implementation;
+it is not an upstream acceptance claim. See research/windows-startup-19/
+for individual comparisons and functional evidence. Any general-purpose
+change should be proposed to its native upstream before a dependency roll.
+
+diff --git a/content/browser/renderer_host/input/stylus_handwriting_controller_win.cc b/content/browser/renderer_host/input/stylus_handwriting_controller_win.cc
+index 66e36a994e6e6ffae15e05e3ef7ed82a2b830ad0..0b097206fdf8cab503bb78b89e1760605b0eb361 100644
+--- a/content/browser/renderer_host/input/stylus_handwriting_controller_win.cc
++++ b/content/browser/renderer_host/input/stylus_handwriting_controller_win.cc
+@@ -119,6 +119,7 @@
+     return g_thread_manager_instance_for_testing;
+   }
+ 
++  ui::TSFBridge::EnsureInitialized();
+   return ui::TSFBridge::GetInstance()
+              ? ui::TSFBridge::GetInstance()->GetThreadManager()
+              : nullptr;
+diff --git a/ui/base/ime/init/input_method_initializer.cc b/ui/base/ime/init/input_method_initializer.cc
+index ce9d6fe86735bf47165325ca03607b3079da77d4..97e6dd5ea7ae9ef91b64ce549048797ca3cf43e1 100644
+--- a/ui/base/ime/init/input_method_initializer.cc
++++ b/ui/base/ime/init/input_method_initializer.cc
+@@ -22,7 +22,7 @@
+ void InitializeInputMethod() {
+   TRACE_EVENT0("startup", "ui::InitializeInputMethod");
+ #if BUILDFLAG(IS_WIN)
+-  TSFBridge::Initialize();
++  TSFBridge::InitializeOnDemand();
+ #endif
+ }
+ 
+diff --git a/ui/base/ime/win/input_method_win_tsf.cc b/ui/base/ime/win/input_method_win_tsf.cc
+index 556fc40994942787bcaaafa81ba1472686f267e9..53c188dc8bfbd4924a294da058429c7a971ac895 100644
+--- a/ui/base/ime/win/input_method_win_tsf.cc
++++ b/ui/base/ime/win/input_method_win_tsf.cc
+@@ -37,7 +37,11 @@
+     HWND attached_window_handle)
+     : InputMethodWinBase(ime_key_event_dispatcher, attached_window_handle),
+       tsf_event_observer_(new TSFEventObserver()),
+-      tsf_event_router_(new TSFEventRouter(tsf_event_observer_.get())) {}
++      tsf_event_router_(new TSFEventRouter(tsf_event_observer_.get())) {
++  // Activate TSF before any focus, language or composition operation can use
++  // this input method. Applications without a native window do not need it.
++  TSFBridge::EnsureInitialized();
++}
+ 
+ InputMethodWinTSF::~InputMethodWinTSF() {
+   // A pointer to |this| might have been passed to ui::TSFBridge::GetInstance()
+diff --git a/ui/base/ime/win/tsf_bridge.cc b/ui/base/ime/win/tsf_bridge.cc
+index 0c980b7eb8b21375c7832054ef2f2931e9dedf43..5d453c67d000b06a627008910be0bf109da6b1ba 100644
+--- a/ui/base/ime/win/tsf_bridge.cc
++++ b/ui/base/ime/win/tsf_bridge.cc
+@@ -697,6 +697,10 @@
+   return &it->second;
+ }
+ 
++// Keep COM activation in the requesting UI apartment. Clear this flag before
++// activation, since a text input processor can reenter during Activate().
++thread_local bool g_tsf_initialization_pending = false;
++
+ base::ThreadLocalOwnedPointer<TSFBridge>& GetThreadLocalTSFBridge() {
+   static base::NoDestructor<base::ThreadLocalOwnedPointer<TSFBridge>>
+       tsf_bridge;
+@@ -714,6 +718,7 @@
+     return E_FAIL;
+   }
+ 
++  g_tsf_initialization_pending = false;
+   if (GetThreadLocalTSFBridge().Get()) {
+     return S_OK;
+   }
+@@ -727,6 +732,22 @@
+ }
+ 
+ // static
++void TSFBridge::InitializeOnDemand() {
++  if (!base::CurrentUIThread::IsSet() || GetThreadLocalTSFBridge().Get()) {
++    return;
++  }
++  g_tsf_initialization_pending = true;
++}
++
++// static
++HRESULT TSFBridge::EnsureInitialized() {
++  if (!base::CurrentUIThread::IsSet()) {
++    return E_FAIL;
++  }
++  return g_tsf_initialization_pending ? Initialize() : S_OK;
++}
++
++// static
+ void TSFBridge::InitializeForTesting() {
+   if (!base::CurrentUIThread::IsSet()) {
+     return;
+@@ -740,6 +761,7 @@
+   if (!base::CurrentUIThread::IsSet()) {
+     return;
+   }
++  g_tsf_initialization_pending = false;
+   GetThreadLocalTSFBridge().Set(std::move(new_instance));
+ }
+ 
+diff --git a/ui/base/ime/win/tsf_bridge.h b/ui/base/ime/win/tsf_bridge.h
+index c72d9732a56fb14f5bf796cd2730d239c0222498..93693249a5631f9c3973bb9a691c761eba107a73 100644
+--- a/ui/base/ime/win/tsf_bridge.h
++++ b/ui/base/ime/win/tsf_bridge.h
+@@ -43,6 +43,14 @@
+   // Sets the thread local instance. Must be called before any calls to
+   // GetInstance().
+   static HRESULT Initialize();
++
++  // Requests initialization when the first native input method or handwriting
++  // consumer is created. GetInstance() remains a side-effect-free accessor.
++  static void InitializeOnDemand();
++
++  // Consumes a pending request on this UI thread. A failed attempt is not
++  // retried by subsequent consumers; explicit Initialize() can still retry.
++  static HRESULT EnsureInitialized();
+ 
+   // Sets the thread local instance for testing only. Must be called before
+   // any calls to GetInstance().
