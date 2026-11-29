@@ -44,6 +44,24 @@ const char kUtilityProcess[] = "utility";
 const char kUtilitySubType[] = "utility-sub-type";
 const char kNodeService[] = "node.mojom.NodeService";
 
+// Match Chromium's command-line parser: prefer the system API set so
+// parsing arguments does not itself load shell32.dll and its GUI dependencies.
+// Keep the original parser as a fallback and preserve its argv verbatim.
+wchar_t** ParseCommandLine(const wchar_t* command_line, int* argc) {
+  HMODULE api_set = ::LoadLibraryExW(
+      L"api-ms-win-downlevel-shell32-l1-1-0.dll", nullptr,
+      LOAD_LIBRARY_SEARCH_SYSTEM32);
+  auto parse = api_set
+                   ? reinterpret_cast<decltype(&::CommandLineToArgvW)>(
+                         ::GetProcAddress(api_set, "CommandLineToArgvW"))
+                   : nullptr;
+  wchar_t** argv = parse ? parse(command_line, argc)
+                         : ::CommandLineToArgvW(command_line, argc);
+  if (api_set)
+    ::FreeLibrary(api_set);
+  return argv;
+}
+
 [[nodiscard]] bool IsEnvSet(const base::cstring_view name) {
   size_t required_size = 0;
   getenv_s(&required_size, nullptr, 0, name.c_str());
@@ -137,7 +155,7 @@ extern "C" __declspec(dllexport) int ElectronMain(
 
   {
     int argc = 0;
-    wchar_t** argv = ::CommandLineToArgvW(::GetCommandLineW(), &argc);
+    wchar_t** argv = ParseCommandLine(::GetCommandLineW(), &argc);
     if (!argv)
       return -1;
     base::CommandLine::Init(0, nullptr);  // args ignored on Windows
