@@ -3,6 +3,7 @@
 // found in the LICENSE file.
 
 #include <windows.h>  // windows.h must be included first
+#include <shlobj.h>
 
 #include <algorithm>
 #include <array>
@@ -21,6 +22,33 @@
 #include "sandbox/win/src/sandbox_types.h"
 
 namespace {
+
+void WarmCommonAppDataAfterPreread() {
+  // Resolve the same folder used by the GPU cache setup on the existing
+  // background reader. Discard the hint's result; its original caller still
+  // resolves the path and performs all cache validation and access setup.
+  static const HMODULE system_shell32 = []() -> HMODULE {
+    std::array<wchar_t, MAX_PATH> path = {};
+    const UINT length = ::GetSystemDirectoryW(path.data(), path.size());
+    static constexpr auto kSuffix = std::to_array(L"\\shell32.dll");
+    if (length == 0 || length + kSuffix.size() > path.size())
+      return nullptr;
+    for (size_t i = 0; i < kSuffix.size(); ++i)
+      path[length + i] = kSuffix[i];
+    return ::LoadLibraryExW(path.data(), nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+  }();
+  if (!system_shell32)
+    return;
+  using FolderPathFunction = HRESULT(WINAPI*)(HWND, int, HANDLE, DWORD, LPWSTR);
+  auto folder = reinterpret_cast<FolderPathFunction>(
+      ::GetProcAddress(system_shell32, "SHGetFolderPathW"));
+  if (!folder)
+    return;
+  std::array<wchar_t, MAX_PATH> common_data = {};
+  folder(nullptr, CSIDL_COMMON_APPDATA, nullptr, SHGFP_TYPE_CURRENT,
+         common_data.data());
+}
+
 
 class RuntimePreReader : public base::PlatformThread::Delegate {
  public:
@@ -63,6 +91,7 @@ class RuntimePreReader : public base::PlatformThread::Delegate {
           ::PrefetchVirtualMemory(::GetCurrentProcess(), count,
                                   remaining.data(), 0);
         }
+        WarmCommonAppDataAfterPreread();
         delete this;
         return;
       }
@@ -70,6 +99,7 @@ class RuntimePreReader : public base::PlatformThread::Delegate {
     // Unusual images and a failed section preread retain the original hint.
     ::_WIN32_MEMORY_RANGE_ENTRY whole_image = {runtime_, size_};
     ::PrefetchVirtualMemory(::GetCurrentProcess(), 1, &whole_image, 0);
+    WarmCommonAppDataAfterPreread();
     delete this;
   }
 
