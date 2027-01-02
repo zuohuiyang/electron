@@ -13,6 +13,9 @@ Subject: mas: avoid private macOS API usage
   * AreDeviceAndUserJoinedToDomain
   * _CFIsObjC
   * CGSSetWindowCaptureExcludeShape
+  * CGSSetWindowAlpha
+  * CGSSetWindowTransform
+  * CGSSetWindowWarp
   * CGRegionCreateWithRect
   * CGSGetEventPort
   * CGEventCreateNextEvent
@@ -52,6 +55,8 @@ out -- if there are any side-effects, we should be able to work around them.
   CADisplayLink is never created in the GPU process and every root frame
   sink falls back to a timer-based VSync source, matching upstream's own
   behavior when the pump cannot be started.
+* MAS builds use the existing NSWindow alpha animations for constrained
+  windows so that the private WindowServer effects are not linked.
 * CTFontDescriptorIsSystemUIFont is a private API, we're using an
 _interesting_ technique in the MAS build to determine if the font is a
 system font by checking if it's kCTFontPriorityAttribute is set to
@@ -2200,6 +2205,165 @@ index 8d79bd5f5df040a6f2e3c14c9fccced3f4fb77f6..d5fe295d404b43536da7a7a246830b3e
    if (is_debug || dcheck_always_on) {
      deps += [ "//third_party/re2" ]
    }
+diff --git a/ui/base/cocoa/constrained_window/constrained_window_animation.mm b/ui/base/cocoa/constrained_window/constrained_window_animation.mm
+index 9189f696d3103281d7994633514d9d25a3504bee..0bdadcb3ab17a4733e6be6f2e6622d2835e2b500 100644
+--- a/ui/base/cocoa/constrained_window/constrained_window_animation.mm
++++ b/ui/base/cocoa/constrained_window/constrained_window_animation.mm
+@@ -16,8 +16,13 @@
+ #include "base/location.h"
+ #include "base/native_library.h"
+ #include "base/notreached.h"
++#include "electron/mas.h"
+ #include "ui/gfx/animation/tween.h"
+ 
++// Length of the animation in seconds.
++const NSTimeInterval kAnimationDuration = 0.18;
++
++#if !IS_MAS_BUILD()
+ // The window animations in this file use private APIs as described here:
+ // https://github.com/MarkVillacampa/undocumented-goodness/blob/master/CoreGraphics/CGSPrivate.h
+ // There are two important things to keep in mind when modifying this file:
+@@ -25,9 +30,6 @@
+ // - Perspective and shear transformations get clipped if they are bigger
+ //   than the window size. This does not seem to apply to scale transformations.
+ 
+-// Length of the animation in seconds.
+-const NSTimeInterval kAnimationDuration = 0.18;
+-
+ // The number of pixels above the final destination to animate from.
+ const CGFloat kShowHideVerticalOffset = 20;
+ 
+@@ -218,6 +220,7 @@ bool AreWindowServerEffectsDisabled() {
+ }
+ 
+ }  // namespace
++#endif  // !IS_MAS_BUILD()
+ 
+ @interface ConstrainedWindowAnimationBase ()
+ // Subclasses should override these to update the window state for the current
+@@ -258,6 +261,7 @@ - (void)setCurrentProgress:(NSAnimationProgress)progress {
+   if (progress >= 1.0) {
+     [self setWindowStateForEnd];
+ 
++#if !IS_MAS_BUILD()
+     // Starting in 10.10, the WindowServer forgets to draw the shadow on windows
+     // that animate in this way on retina screens. -[NSWindow invalidateShadow]
+     // doesn't fix it. Neither does toggling -setHasShadow:. But forcing an
+@@ -269,6 +273,7 @@ - (void)setCurrentProgress:(NSAnimationProgress)progress {
+       [self.window setFrame:NSInsetRect(frame, 1, 1) display:NO animate:NO];
+       [self.window setFrame:frame display:NO animate:NO];
+     }
++#endif
+     return;
+   }
+   [self setWindowStateForValue:[self currentValue]];
+@@ -292,28 +297,34 @@ - (void)setWindowStateForEnd {
+ @implementation ConstrainedWindowAnimationShow
+ 
+ - (void)setWindowStateForStart {
+-  if (AreWindowServerEffectsDisabled()) {
+-    self.window.alphaValue = 0.0;
++#if !IS_MAS_BUILD()
++  if (!AreWindowServerEffectsDisabled()) {
++    SetWindowAlpha(self.window, 0.0);
+     return;
+   }
+-  SetWindowAlpha(self.window, 0.0);
++#endif
++  self.window.alphaValue = 0.0;
+ }
+ 
+ - (void)setWindowStateForValue:(float)value {
+-  if (AreWindowServerEffectsDisabled()) {
+-    self.window.alphaValue = value;
++#if !IS_MAS_BUILD()
++  if (!AreWindowServerEffectsDisabled()) {
++    UpdateWindowShowHideAnimationState(self.window, value);
+     return;
+   }
+-  UpdateWindowShowHideAnimationState(self.window, value);
++#endif
++  self.window.alphaValue = value;
+ }
+ 
+ - (void)setWindowStateForEnd {
+-  if (AreWindowServerEffectsDisabled()) {
+-    self.window.alphaValue = 1.0;
++#if !IS_MAS_BUILD()
++  if (!AreWindowServerEffectsDisabled()) {
++    SetWindowAlpha(self.window, 1.0);
++    ClearWindowWarp(self.window);
+     return;
+   }
+-  SetWindowAlpha(self.window, 1.0);
+-  ClearWindowWarp(self.window);
++#endif
++  self.window.alphaValue = 1.0;
+ }
+ 
+ @end
+@@ -321,20 +332,24 @@ - (void)setWindowStateForEnd {
+ @implementation ConstrainedWindowAnimationHide
+ 
+ - (void)setWindowStateForValue:(float)value {
+-  if (AreWindowServerEffectsDisabled()) {
+-    self.window.alphaValue = 1.0 - value;
++#if !IS_MAS_BUILD()
++  if (!AreWindowServerEffectsDisabled()) {
++    UpdateWindowShowHideAnimationState(self.window, 1.0 - value);
+     return;
+   }
+-  UpdateWindowShowHideAnimationState(self.window, 1.0 - value);
++#endif
++  self.window.alphaValue = 1.0 - value;
+ }
+ 
+ - (void)setWindowStateForEnd {
+-  if (AreWindowServerEffectsDisabled()) {
+-    self.window.alphaValue = 0.0;
++#if !IS_MAS_BUILD()
++  if (!AreWindowServerEffectsDisabled()) {
++    SetWindowAlpha(self.window, 0.0);
++    ClearWindowWarp(self.window);
+     return;
+   }
+-  SetWindowAlpha(self.window, 0.0);
+-  ClearWindowWarp(self.window);
++#endif
++  self.window.alphaValue = 0.0;
+ }
+ 
+ @end
+@@ -343,6 +358,7 @@ @implementation ConstrainedWindowAnimationPulse
+ 
+ // Sets the window scale based on the animation progress.
+ - (void)setWindowStateForValue:(float)value {
++#if !IS_MAS_BUILD()
+   if (AreWindowServerEffectsDisabled())
+     return;
+ 
+@@ -365,15 +381,17 @@ - (void)setWindowStateForValue:(float)value {
+   }
+ 
+   SetWindowScale(self.window, scale);
++#endif
+ }
+ 
+ - (void)setWindowStateForEnd {
+-  if (AreWindowServerEffectsDisabled()) {
+-    NSBeep();
++#if !IS_MAS_BUILD()
++  if (!AreWindowServerEffectsDisabled()) {
++    SetWindowScale(self.window, 1.0);
+     return;
+   }
+-
+-  SetWindowScale(self.window, 1.0);
++#endif
++  NSBeep();
+ }
+ 
+ @end
 diff --git a/ui/base/cocoa/remote_accessibility_api.h b/ui/base/cocoa/remote_accessibility_api.h
 index 3182458838aa96d34911280ab4c6c3aa4aa22d6d..6dc85c366b7e61c8bd0302e501c3223a19223313 100644
 --- a/ui/base/cocoa/remote_accessibility_api.h
